@@ -3,10 +3,34 @@
 const $ = (id) => document.getElementById(id);
 let radarChart, ratingChart, gaugeChart;
 
+// Mirrors the tokens in style.css (:root) so charts match the page.
 const COLORS = {
-  good: "#7cc66e", warn: "#e0a64a", bad: "#e06b6b",
-  accent: "#7cc66e", accent2: "#5aa0e0", line: "#2c313c", muted: "#99a0ad",
+  good: "#45d08a", warn: "#f2b54a", bad: "#f2706b",
+  accent: "#45d08a", accent2: "#6ea8ff", line: "rgba(255,255,255,.07)", muted: "#8a93a5",
+  track: "#1f2430", text: "#eef1f6",
 };
+
+if (window.Chart) {
+  Chart.defaults.font.family = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = COLORS.muted;
+  Chart.defaults.borderColor = COLORS.line;
+  Object.assign(Chart.defaults.plugins.tooltip, {
+    backgroundColor: "rgba(17,20,27,.96)", borderColor: "rgba(255,255,255,.13)", borderWidth: 1,
+    titleColor: COLORS.text, bodyColor: "#c4cad6", padding: 10, cornerRadius: 10,
+    titleFont: { weight: "600" }, boxPadding: 4,
+  });
+  Chart.defaults.elements.bar.borderRadius = 6;
+  Chart.defaults.elements.bar.borderSkipped = false;
+  Chart.defaults.plugins.legend.labels.usePointStyle = true;
+  Chart.defaults.plugins.legend.labels.pointStyle = "rectRounded";
+}
+
+function avatarFallback(name) {
+  const ch = ((name || "?").trim()[0] || "?").toUpperCase().replace(/[^A-Z0-9]/, "?");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a3a33"/><stop offset="1" stop-color="#1a2230"/></linearGradient></defs><rect width="72" height="72" fill="url(#g)"/><text x="36" y="47" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="32" font-weight="700" fill="#45d08a">${ch}</text></svg>`;
+  return "data:image/svg+xml," + encodeURIComponent(svg);
+}
 
 function scoreColor(s) {
   if (s >= 65) return COLORS.good;
@@ -162,13 +186,13 @@ function render(d) {
 }
 
 function renderPlayer(p, overall) {
-  $("avatar").src = p.avatar || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E";
+  $("avatar").src = p.avatar || avatarFallback(p.name || p.username);
   const title = p.title ? `<span style="color:var(--accent)">${p.title}</span> ` : "";
   $("pname").innerHTML = title + (p.name ? `${p.name} ` : "") + `<small style="color:var(--muted)">@${p.username}</small>`;
   const r = p.ratings || {};
   $("pratings").innerHTML = Object.entries(r)
-    .map(([k, v]) => v.rating ? `${k}: <b>${v.rating}</b>${v.best ? ` <small>(best ${v.best})</small>` : ""}` : "")
-    .filter(Boolean).join(" · ") || "<span>No published ratings</span>";
+    .map(([k, v]) => v.rating ? `<span class="rchip"><span class="rk">${k}</span><b>${v.rating}</b>${v.best ? `<small>best ${v.best}</small>` : ""}</span>` : "")
+    .filter(Boolean).join("") || "<span>No published ratings</span>";
   drawGauge(overall);
   $("overallScore").textContent = Math.round(overall);
 }
@@ -211,7 +235,7 @@ function fmtStat(skill) {
 function renderSkills(skills) {
   $("skills").innerHTML = skills.map((sk) => {
     const c = scoreColor(sk.score);
-    return `<div class="skill" data-key="${sk.key}">
+    return `<div class="skill" data-key="${sk.key}" style="--c:${c}">
       <div class="top">
         <span class="name">${sk.label}</span>
         <span class="conf ${sk.confidence}">${sk.confidence}</span>
@@ -220,7 +244,7 @@ function renderSkills(skills) {
         <span class="score" style="color:${c}">${Math.round(sk.score)}</span>
         <span class="hintsm">details ›</span>
       </div>
-      <div class="bar"><span style="width:${sk.score}%;background:${c}"></span></div>
+      <div class="bar"><span style="width:${sk.score}%;background:${c};color:${c}"></span></div>
       <div class="detail">${fmtStat(sk)}</div>
     </div>`;
   }).join("");
@@ -277,11 +301,11 @@ function drawGauge(score) {
     data: {
       datasets: [{
         data: [score, 100 - score],
-        backgroundColor: [scoreColor(score), COLORS.line],
-        borderWidth: 0, cutout: "78%",
+        backgroundColor: [scoreColor(score), COLORS.track],
+        borderWidth: 0, cutout: "84%", borderRadius: [20, 0],
       }],
     },
-    options: { rotation: -90, circumference: 360, plugins: { tooltip: { enabled: false }, legend: { display: false } } },
+    options: { animation: { duration: 700 }, rotation: -90, circumference: 360, plugins: { tooltip: { enabled: false }, legend: { display: false } } },
   });
 }
 
@@ -294,18 +318,20 @@ function renderRadar(skills) {
       labels: skills.map((s) => s.label),
       datasets: [{
         data: skills.map((s) => s.score),
-        backgroundColor: "rgba(124,198,110,.20)",
-        borderColor: COLORS.accent, borderWidth: 2,
-        pointBackgroundColor: COLORS.accent,
+        backgroundColor: "rgba(69,208,138,.16)",
+        borderColor: COLORS.accent, borderWidth: 2, borderJoinStyle: "round",
+        pointBackgroundColor: skills.map((s) => scoreColor(s.score)),
+        pointBorderColor: "#11141b", pointBorderWidth: 2, pointRadius: 5, pointHoverRadius: 7,
       }],
     },
     options: {
+      maintainAspectRatio: false,
       plugins: { legend: { display: false } },
       scales: {
         r: {
           min: 0, max: 100, ticks: { display: false, stepSize: 25 },
-          grid: { color: COLORS.line }, angleLines: { color: COLORS.line },
-          pointLabels: { color: COLORS.muted, font: { size: 12 } },
+          grid: { color: "rgba(255,255,255,.08)", circular: true }, angleLines: { color: "rgba(255,255,255,.06)" },
+          pointLabels: { color: "#c4cad6", font: { size: 12, weight: "500" }, padding: 10 },
         },
       },
     },
@@ -315,10 +341,13 @@ function renderRadar(skills) {
 function renderRating(series) {
   const ctx = $("rating");
   if (ratingChart) ratingChart.destroy();
-  if (!series || series.length < 2) {
-    ctx.parentElement.querySelector("canvas").style.display = "none";
-    return;
-  }
+  const box = ctx.parentElement;
+  if (!series || series.length < 2) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const h = box.clientHeight || 170;
+  const grad = ctx.getContext("2d").createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "rgba(110,168,255,.28)");
+  grad.addColorStop(1, "rgba(110,168,255,0)");
   ratingChart = new Chart(ctx, {
     type: "line",
     data: {
@@ -326,14 +355,18 @@ function renderRating(series) {
       datasets: [{
         data: series.map((p) => p.r),
         borderColor: COLORS.accent2, borderWidth: 2, fill: true,
-        backgroundColor: "rgba(90,160,224,.12)", pointRadius: 0, tension: .25,
+        backgroundColor: grad, pointRadius: 0, pointHoverRadius: 4, tension: .3,
+        pointHoverBackgroundColor: COLORS.accent2,
       }],
     },
     options: {
-      plugins: { legend: { display: false } },
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: { legend: { display: false }, tooltip: { displayColors: false,
+        callbacks: { title: () => "", label: (c) => `Rating ${c.parsed.y}` } } },
       scales: {
         x: { display: false },
-        y: { grid: { color: COLORS.line }, ticks: { color: COLORS.muted } },
+        y: { grid: { color: COLORS.line }, border: { display: false }, ticks: { color: COLORS.muted, maxTicksLimit: 5 } },
       },
     },
   });
@@ -432,7 +465,7 @@ function openingsRightSide(d) {
   return html;
 }
 const AX = (extra = {}) => Object.assign({
-  grid: { color: COLORS.line }, ticks: { color: COLORS.muted },
+  grid: { color: COLORS.line }, border: { display: false }, ticks: { color: COLORS.muted },
 }, extra);
 
 const DETAIL_RENDER = {
@@ -653,8 +686,10 @@ function startStatusPolling() {
 }
 
 /* ===================== game review overlay ===================== */
-const PIECES = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙",
-                 k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
+// Solid glyphs for both sides (CSS colors them); U+FE0E keeps the pawn from
+// turning into an emoji on iOS/Android.
+const PIECES = Object.fromEntries(Object.entries({ k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" })
+  .flatMap(([k, g]) => [[k, g + "\uFE0E"], [k.toUpperCase(), g + "\uFE0E"]]));
 let REVIEW = null;   // {moves, ...}
 let REVIEW_PLY = 0;  // 0 == initial position
 

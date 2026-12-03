@@ -4,12 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chess Stats — your chess.com coach</title>
-  <link rel="stylesheet" href="/static/style.css?v=4" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" />
+  <link rel="stylesheet" href="/static/style.css?v=5" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">♟ <span>Chess Stats</span></div>
+    <div class="brand"><span class="brandmark" aria-hidden="true">♞&#xFE0E;</span><span>Chess<em>Stats</em></span></div>
     <form id="search" class="search">
       <input id="username" type="text" placeholder="chess.com username" autocomplete="off" />
       <select id="limit" title="Games to analyze">
@@ -40,10 +43,15 @@
 
   <main id="main">
     <section id="empty" class="empty">
-      <h1>Analyze your chess.com games</h1>
+      <div class="emptymark" aria-hidden="true">♞&#xFE0E;</div>
+      <h1>Find out what's really<br /><em>costing you games</em></h1>
       <p>Enter a username to get skill scores, an opening breakdown, time-management
          insights, and personalized tips — inspired by Aimchess, powered by the
          free chess.com API.</p>
+      <div class="featurechips">
+        <span>Six skill scores</span><span>Opening breakdown</span><span>Time management</span>
+        <span>Move-by-move review</span><span>Practice drills</span>
+      </div>
       <div class="hint">Try a username like <code>hikaru</code> or your own.</div>
     </section>
 
@@ -72,13 +80,13 @@
       <div class="grid2">
         <div class="card">
           <h3>Skill profile</h3>
-          <canvas id="radar" height="260"></canvas>
+          <div class="chartbox radarbox"><canvas id="radar"></canvas></div>
         </div>
-        <div class="card clickable" id="recordCard" title="Win rate breakdown">
+        <div class="card clickable statcol" id="recordCard" title="Win rate breakdown">
           <h3>Record <span class="hintsm">— click for win-rate detail ›</span></h3>
           <div id="record" class="record"></div>
           <h3 class="mt">Rating trend</h3>
-          <canvas id="rating" height="120"></canvas>
+          <div class="chartbox ratingbox"><canvas id="rating"></canvas></div>
         </div>
       </div>
 
@@ -250,6 +258,6 @@
     </div>
   </main>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

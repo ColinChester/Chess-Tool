@@ -226,6 +226,8 @@ function fmtStat(skill) {
       if (!s.qualifying_games) return s.note || "";
       return `Saved ${s.points_saved_games}/${s.qualifying_games} worse positions (${s.save_pct}%)`;
     case "tactics":
+      if (s.blunders_per_game != null)
+        return `${s.blunders_per_game} blunders · ${s.mistakes_per_game} mistakes per game`;
       return (s.avg_accuracy != null ? `${s.avg_accuracy}% avg accuracy · ` : "") +
         `${s.quick_wins} quick wins / ${s.quick_losses} quick losses`;
     default:

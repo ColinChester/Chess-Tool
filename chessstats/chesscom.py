@@ -4,19 +4,35 @@ Docs: https://www.chess.com/news/view/published-data-api
 """
 from __future__ import annotations
 
+import logging
+import os
 import time
 from typing import Any, Dict, List, Optional
 
 import requests
 
+from . import __version__
+
 BASE = "https://api.chess.com/pub"
 
-# chess.com asks API consumers to send a descriptive User-Agent so they can
-# contact you if a script misbehaves. A generic browser UA can get throttled.
-_HEADERS = {
-    "User-Agent": "chess-stats/0.1 (local analysis tool; contact: user@example.com)",
-    "Accept": "application/json",
-}
+log = logging.getLogger(__name__)
+
+
+def user_agent(contact: Optional[str] = None) -> str:
+    """User-Agent for chess.com requests.
+
+    chess.com asks API consumers to send a descriptive User-Agent with a way to
+    reach them if a script misbehaves; a generic UA can get throttled or
+    blocked. Set CHESSCOM_CONTACT (an email address or URL) to include yours.
+    """
+    if contact is None:
+        contact = os.environ.get("CHESSCOM_CONTACT", "").strip()
+    ua = f"chess-stats/{__version__}"
+    if contact:
+        return f"{ua} (contact: {contact})"
+    log.warning("CHESSCOM_CONTACT is not set; chess.com requests carry no "
+                "contact address. Set it before hosting publicly.")
+    return ua
 
 
 class ChessComError(Exception):
@@ -26,7 +42,10 @@ class ChessComError(Exception):
 class ChessComClient:
     def __init__(self, timeout: float = 20.0):
         self.session = requests.Session()
-        self.session.headers.update(_HEADERS)
+        self.session.headers.update({
+            "User-Agent": user_agent(),
+            "Accept": "application/json",
+        })
         self.timeout = timeout
 
     # -- low level ---------------------------------------------------------

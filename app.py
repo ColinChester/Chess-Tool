@@ -5,6 +5,8 @@ Open: http://127.0.0.1:8000
 """
 from __future__ import annotations
 
+import hashlib
+import os
 import threading
 import time
 from pathlib import Path
@@ -17,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from chessstats import __version__
 from chessstats.analysis import analyze
+from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError
 from chessstats.details import build_details, enrich_tips
 from chessstats.engine import EngineAnalyzer
@@ -34,14 +37,32 @@ REVIEW_DEPTH = 14
 app = FastAPI(title="Chess Stats", version=__version__)
 client = ChessComClient()
 
-# Tiny in-process cache so repeated dashboard loads don't re-hit the API.
-_CACHE: Dict[str, tuple[float, dict]] = {}
-_CACHE_TTL = 600  # seconds
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
+# In-process caches, capped so a public deployment can't grow memory without
+# bound as more usernames are looked up. Least recently used entries go first.
+REPORT_CACHE_MAX = _env_int("REPORT_CACHE_MAX", 100)
+GAMES_CACHE_MAX = _env_int("GAMES_CACHE_MAX", 50)
+# How many Deep (Stockfish) report jobs may run at once; extra jobs queue.
+DEEP_JOB_WORKERS = _env_int("DEEP_JOB_WORKERS", 1)
+
+# Finished reports, so repeated dashboard loads don't re-hit the API.
+_CACHE: BoundedTTLCache[dict] = BoundedTTLCache(REPORT_CACHE_MAX, ttl=600)
 
 # Recently-fetched raw games per user, so /api/review and the warmer can find a
-# game's PGN without re-hitting chess.com. Value: (ts, {uuid: raw}, [parsed]).
-_GAMES: Dict[str, tuple] = {}
-_GAMES_TTL = 1800
+# game's PGN without re-hitting chess.com. Value: ({uuid: raw}, [parsed]).
+_GAMES: BoundedTTLCache[tuple] = BoundedTTLCache(GAMES_CACHE_MAX, ttl=1800)
+
+# Background Deep report jobs, keyed by job id. Value: a status dict.
+_JOBS: BoundedTTLCache[dict] = BoundedTTLCache(REPORT_CACHE_MAX, ttl=1800)
+_JOBS_LOCK = threading.Lock()
+_DEEP_SLOTS = threading.BoundedSemaphore(DEEP_JOB_WORKERS)
 
 # Background pre-warming bookkeeping.
 _WARM_LOCK = threading.Lock()
@@ -91,8 +112,8 @@ def report(
 
     now = time.time()
     hit = _CACHE.get(cache_key)
-    if hit and now - hit[0] < _CACHE_TTL:
-        return hit[1]
+    if hit is not None:
+        return hit
 
     try:
         profile = client.profile(username)
@@ -122,25 +143,49 @@ def report(
         )
 
     # Remember the raw games so the review endpoint can fetch a PGN cheaply.
-    _GAMES[username.lower()] = (now, {g.get("uuid", ""): g for g in raw_games}, parsed)
+    _GAMES.set(username.lower(), ({g.get("uuid", ""): g for g in raw_games}, parsed))
+
+    ctx = {"username": username, "profile": profile, "stats": stats,
+           "parsed": parsed, "limit": limit, "classes": classes}
 
     # Deep pass: run Stockfish when requested and available (cached per game).
-    evals = {}
+    # If every game is already cached this is instant, so answer directly.
+    # Otherwise hand the work to a background job and return the statistical
+    # report now; the page polls /api/deep-job and swaps in the deep result.
     if engine:
         analyzer = EngineAnalyzer.create(depth=ENGINE_DEPTH, max_games=min(limit, WARM_THRESHOLD))
         if analyzer is not None:
-            evals = analyzer.analyze(parsed)
+            todo = parsed[: analyzer.max_games]
+            if all(analyzer._cache_path(g).exists() for g in todo):
+                result = _build_report(ctx, analyzer.analyze(parsed), now)
+                _CACHE.set(cache_key, result)
+                return result
+            job = _start_deep_job(cache_key, analyzer, ctx)
+            result = _build_report(ctx, {}, now)
+            result["meta"]["deep"] = _job_view(job, include_result=False)
+            # Not cached: the next load should pick up the finished deep report.
+            return result
 
-    result = analyze(parsed, evals=evals)
-    result["details"] = build_details(parsed, evals)
-    result["tips"] = enrich_tips(result["tips"], result["skills"],
-                                 result["overall"], result["details"])
-    result["games"] = _games_list(parsed)
+    result = _build_report(ctx, {}, now)
 
     # Always pre-warm the engine cache in the background (even if Deep is off),
     # so a later deep analysis / review returns quickly.
     _warm_async(username, parsed)
 
+    _CACHE.set(cache_key, result)
+    return result
+
+
+def _build_report(ctx: dict, evals: dict, now: float) -> dict:
+    """Assemble the full report payload from fetched data and engine evals."""
+    parsed = ctx["parsed"]
+    profile = ctx["profile"]
+    username = ctx["username"]
+    result = analyze(parsed, evals=evals)
+    result["details"] = build_details(parsed, evals)
+    result["tips"] = enrich_tips(result["tips"], result["skills"],
+                                 result["overall"], result["details"])
+    result["games"] = _games_list(parsed)
     result["player"] = {
         "username": profile.get("username", username),
         "name": profile.get("name"),
@@ -148,19 +193,73 @@ def report(
         "url": profile.get("url"),
         "country": profile.get("country", "").rsplit("/", 1)[-1],
         "title": profile.get("title"),
-        "ratings": _extract_ratings(stats),
+        "ratings": _extract_ratings(ctx["stats"]),
     }
     result["meta"] = {
         "games_analyzed": len(parsed),
         "engine_games": len(evals),
-        "requested_limit": limit,
-        "time_class_filter": classes,
+        "requested_limit": ctx["limit"],
+        "time_class_filter": ctx["classes"],
         "engine_available": EngineAnalyzer.create() is not None,
         "generated_at": int(now),
     }
-
-    _CACHE[cache_key] = (now, result)
     return result
+
+
+def _start_deep_job(cache_key: str, analyzer: EngineAnalyzer, ctx: dict) -> dict:
+    """Start (or join) the background Deep job for this report key."""
+    job_id = hashlib.sha1(cache_key.encode()).hexdigest()[:16]
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_id)
+        if job is not None and job["status"] in ("queued", "running"):
+            return job
+        job = {"id": job_id, "status": "queued", "analyzer": analyzer,
+               "games": ctx["parsed"][: analyzer.max_games],
+               "result": None, "error": None}
+        _JOBS.set(job_id, job)
+
+    def run():
+        with _DEEP_SLOTS:
+            job["status"] = "running"
+            try:
+                evals = analyzer.analyze(ctx["parsed"])
+                result = _build_report(ctx, evals, time.time())
+                _CACHE.set(cache_key, result)
+                job["result"] = result
+                job["status"] = "done"
+            except Exception as e:
+                job["error"] = f"Deep analysis failed: {e}"
+                job["status"] = "error"
+
+    threading.Thread(target=run, daemon=True).start()
+    return job
+
+
+def _job_view(job: dict, include_result: bool = True) -> dict:
+    """Public, JSON-safe view of a Deep job (progress and, when done, result)."""
+    games = job["games"]
+    analyzer = job["analyzer"]
+    view = {
+        "job": job["id"],
+        "status": job["status"],
+        "total": len(games),
+        "cached": sum(1 for g in games if analyzer._cache_path(g).exists()),
+    }
+    if job["error"]:
+        view["error"] = job["error"]
+    if include_result and job["status"] == "done":
+        view["result"] = job["result"]
+    return view
+
+
+@app.get("/api/deep-job")
+def deep_job(job: str = Query(..., min_length=1, max_length=64)):
+    """Progress of a background Deep report; includes the report once done."""
+    entry = _JOBS.get(job)
+    if entry is None:
+        raise HTTPException(status_code=404,
+                            detail="That deep analysis has expired. Please re-run Analyze.")
+    return _job_view(entry)
 
 
 def _games_list(parsed: List[ParsedGame]) -> List[dict]:
@@ -186,7 +285,7 @@ def engine_status(username: str = Query(..., min_length=1)):
     if not entry or analyzer is None:
         return {"available": analyzer is not None, "total": 0, "cached": 0,
                 "warming": uname in _WARMING}
-    parsed = entry[2][:WARM_THRESHOLD]
+    parsed = entry[1][:WARM_THRESHOLD]
     cached = sum(1 for g in parsed if analyzer._cache_path(g).exists())
     return {"available": True, "total": len(parsed), "cached": cached,
             "warming": uname in _WARMING}
@@ -207,8 +306,8 @@ def review(
 
     raw = None
     entry = _GAMES.get(uname)
-    if entry and uuid in entry[1]:
-        raw = entry[1][uuid]
+    if entry and uuid in entry[0]:
+        raw = entry[0][uuid]
     if raw is None:
         # Fallback: re-fetch the user's recent games and look for this uuid.
         try:
@@ -389,8 +488,6 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 if __name__ == "__main__":
-    import os
-
     import uvicorn
 
     # Bind to all interfaces inside a container; hosts inject the port via $PORT.

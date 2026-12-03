@@ -60,10 +60,10 @@ async function runReport() {
   if ($("timeclass").value) params.set("time_class", $("timeclass").value);
   if ($("engine").checked) params.set("engine", "true");
 
+  stopDeepPolling();
+  const runId = ++REPORT_RUN;
   show("loading");
-  $("loadtext").textContent = $("engine").checked
-    ? "Fetching games and running Stockfish (this can take a while)…"
-    : "Fetching and analyzing games…";
+  $("loadtext").textContent = "Fetching and analyzing games…";
 
   try {
     const res = await fetch("/api/report?" + params.toString());
@@ -74,12 +74,66 @@ async function runReport() {
         : Array.isArray(det) ? det.map((e) => e.msg || JSON.stringify(e)).join("; ")
         : "Request failed (" + res.status + ")");
     }
+    if (runId !== REPORT_RUN) return;   // a newer Analyze click superseded this one
     render(data);
     show("report");
+    const deep = data.meta && data.meta.deep;
+    if (deep && deep.status !== "done") startDeepPolling(deep, runId);
   } catch (err) {
+    if (runId !== REPORT_RUN) return;
     $("error").textContent = "⚠ " + err.message;
     show("error");
   }
+}
+
+/* Deep (Stockfish) reports run in the background on the server. The quick
+   statistical report is shown right away, and this polls until the deep
+   version is ready, then swaps it in. */
+let REPORT_RUN = 0;
+let deepTimer = null;
+
+function stopDeepPolling() {
+  if (deepTimer) { clearTimeout(deepTimer); deepTimer = null; }
+  $("deepbadge").classList.add("hidden");
+  $("deepbadge").classList.remove("err");
+}
+
+function showDeepProgress(s) {
+  const badge = $("deepbadge");
+  badge.classList.remove("hidden", "err");
+  badge.innerHTML = s.status === "queued"
+    ? `⏳ Deep (Stockfish) analysis is queued behind other requests… showing the quick report for now.`
+    : `⚙ Running Deep (Stockfish) analysis… <b>${s.cached}/${s.total}</b> games done. The report will update when it finishes.`;
+}
+
+function startDeepPolling(initial, runId) {
+  showDeepProgress(initial);
+  const poll = async () => {
+    deepTimer = null;
+    try {
+      const r = await fetch("/api/deep-job?job=" + encodeURIComponent(initial.job));
+      const s = await r.json();
+      if (runId !== REPORT_RUN) return;
+      if (!r.ok || s.status === "error") {
+        const badge = $("deepbadge");
+        badge.classList.remove("hidden");
+        badge.classList.add("err");
+        badge.textContent = "⚠ " + ((s && (s.error || s.detail)) || "Deep analysis failed.") +
+          " Showing the quick report.";
+        return;
+      }
+      if (s.status === "done" && s.result) {
+        stopDeepPolling();
+        render(s.result);
+        return;
+      }
+      showDeepProgress(s);
+    } catch (e) {
+      if (runId !== REPORT_RUN) return;   // network blip: keep trying
+    }
+    deepTimer = setTimeout(poll, 3000);
+  };
+  deepTimer = setTimeout(poll, 3000);
 }
 
 let DETAILS = null;

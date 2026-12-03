@@ -701,8 +701,11 @@ async function openReview(uuid) {
   $("reviewtitle").textContent = "Analyzing game with Stockfish…";
   $("movelist").innerHTML = `<div class="loading" style="padding:30px"><div class="spinner"></div>Reviewing every move…</div>`;
   $("moveinfo").innerHTML = ""; $("summarybar").innerHTML = ""; $("board").innerHTML = "";
+  $("keymoments").innerHTML = ""; RETRY = null;
   try {
-    const r = await fetch(`/api/review?username=${encodeURIComponent(CURRENT_USER)}&uuid=${encodeURIComponent(uuid)}`);
+    const focus = (LAST_REPORT && LAST_REPORT.focus_habit && LAST_REPORT.focus_habit.key) || "";
+    const r = await fetch(`/api/review?username=${encodeURIComponent(CURRENT_USER)}&uuid=${encodeURIComponent(uuid)}`
+      + (focus ? `&focus=${encodeURIComponent(focus)}` : ""));
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Review failed");
     REVIEW = d; REVIEW_PLY = 0;
@@ -710,7 +713,10 @@ async function openReview(uuid) {
     $("reviewtitle").innerHTML = `${w} vs ${b} · <span style="color:var(--muted)">${d.opening_name} · depth ${d.depth} · your ACPL ${d.acpl}</span>`;
     renderSummary(d.summary);
     renderMoveList(d.moves);
-    gotoPly(0);  // start from the beginning of the game
+    renderKeyMoments(d.key_moments);
+    // Lead with the key moments when there are any; otherwise start at move 1.
+    if (d.key_moments && d.key_moments.length) showMoment(0);
+    else gotoPly(0);
   } catch (e) {
     $("reviewtitle").textContent = "Review failed";
     $("movelist").innerHTML = `<div class="errorbox">⚠ ${e.message}</div>`;
@@ -757,7 +763,7 @@ function fenToBoard(fen, hl) {
     const dark = (r + f) % 2 === 1;
     const sqName = "abcdefgh"[f] + (8 - r);
     const isHl = hl && (hl.from === sqName || hl.to === sqName);
-    return `<div class="sq ${dark ? "dark" : "light"}${isHl ? " hl" : ""}">${inner}</div>`;
+    return `<div class="sq ${dark ? "dark" : "light"}${isHl ? " hl" : ""}" data-sq="${sqName}">${inner}</div>`;
   }
   $("board").innerHTML = html;
 }
@@ -807,6 +813,8 @@ const drawArrows = (arrows) => drawArrowsOn($("board"), arrows, false);
 
 function gotoPly(ply) {
   if (!REVIEW) return;
+  RETRY = null;
+  document.querySelectorAll("#keymoments .km").forEach((el) => el.classList.remove("on"));
   REVIEW_PLY = Math.max(0, Math.min(REVIEW.moves.length, ply));
   const moves = REVIEW.moves;
   let fen, evalCp, hl = null, m = null;
@@ -876,7 +884,7 @@ function renderMoveInfo(m) {
   $("moveinfo").innerHTML = `
     <div class="mihead"><span class="tag cls-${m.cls}">${m.cls}</span>
       <b>${m.move_no}${m.side === "w" ? "." : "…"} ${m.san}</b>
-      <span style="color:var(--muted);font-size:12px">${who}${m.cpl ? " · −" + (m.cpl/100).toFixed(1) + " pawns" : ""}</span>
+      <span style="color:var(--muted);font-size:12px">${who}${m.cpl && !(REVIEW && REVIEW.beginner) ? " · −" + (m.cpl/100).toFixed(1) + " pawns" : ""}</span>
     </div>
     <div class="mibody">${body}</div>${lineBlock}`;
   const lineBtn = $("lineBtn");
@@ -889,6 +897,110 @@ function renderMoveInfo(m) {
   document.querySelectorAll("#engineLine .lnmv").forEach((el) =>
     el.onclick = () => previewLine(+el.dataset.i));
 }
+
+// ---- Key moments: lead the review with up to three moments, and let the
+// player retry a mistake on the board before seeing the answer. ----
+let RETRY = null;   // {k, sel, done} while a retry is in progress
+
+function renderKeyMoments(list) {
+  const box = $("keymoments");
+  if (!list || !list.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="kmhead">Key moments <span>start here, then step through the rest</span></div>
+    <div class="kmlist">${list.map((k, i) => `
+      <button class="km km-${k.kind}" data-i="${i}">
+        <span class="kmno">${i + 1}</span>
+        <span class="kmtext"><span class="kmtitle">${k.title}</span>
+        <span class="kmmove">${k.move_no}${k.side === "w" ? "." : "…"} ${k.san}</span></span>
+      </button>`).join("")}</div>`;
+  box.querySelectorAll(".km").forEach((el) => el.onclick = () => showMoment(+el.dataset.i));
+}
+
+function markMoment(i) {
+  document.querySelectorAll("#keymoments .km").forEach((el) =>
+    el.classList.toggle("on", +el.dataset.i === i));
+}
+
+function showMoment(i) {
+  const k = REVIEW && REVIEW.key_moments && REVIEW.key_moments[i];
+  if (!k) return;
+  if (k.kind === "good") {
+    gotoPly(k.ply);
+    markMoment(i);
+    $("moveinfo").insertAdjacentHTML("afterbegin",
+      `<div class="kmbanner good">${k.title}: you found the engine's top move here.</div>`);
+    return;
+  }
+  REVIEW_PLY = k.ply - 1;
+  document.querySelectorAll("#movelist .mv").forEach((el) => el.classList.remove("sel"));
+  RETRY = { k, sel: null, done: false };
+  markMoment(i);
+  fenToBoard(k.fen_before, null);
+  drawArrows([]);
+  const mv = `${k.move_no}${k.side === "w" ? "." : "…"}`;
+  $("navLabel").textContent = `Before ${mv} ${k.san}`;
+  $("moveinfo").innerHTML = `
+    <div class="kmbanner">${k.title}</div>
+    <div class="mibody">In the game you played <b>${k.san}</b> here. Can you find a better move?
+      Click one of your pieces, then where it should go.</div>
+    <div id="retryFb" class="retryfb"></div>
+    <div class="kmactions">
+      ${k.coach && k.coach.ask ? `<button id="kmHint" class="btn-ghost">Hint</button>` : ""}
+      <button id="kmReveal" class="btn-ghost">Show what happened</button>
+    </div>`;
+  const hint = $("kmHint");
+  if (hint) hint.onclick = () => {
+    $("retryFb").innerHTML = `<div class="hintnote">💡 ${k.coach.ask}</div>`;
+  };
+  $("kmReveal").onclick = () => { gotoPly(k.ply); markMoment(i); };
+}
+
+function retrySquareClick(sq) {
+  if (!RETRY || RETRY.done) return;
+  const k = RETRY.k;
+  const map = fenPieces(k.fen_before);
+  const white = k.fen_before.split(" ")[1] === "w";
+  const own = (s) => map[s] && (map[s] === map[s].toUpperCase()) === white;
+  const hl = (s) => document.querySelectorAll("#board .sq").forEach((el) =>
+    el.classList.toggle("psel", el.dataset.sq === s));
+  if (RETRY.sel === null || own(sq)) {
+    if (!own(sq)) return;
+    RETRY.sel = sq === RETRY.sel ? null : sq;
+    hl(RETRY.sel);
+    return;
+  }
+  let uci = RETRY.sel + sq;
+  if (map[RETRY.sel].toLowerCase() === "p" && (sq[1] === "8" || sq[1] === "1")) uci += "q";
+  RETRY.sel = null; hl(null);
+  gradeRetry(k, uci);
+}
+
+async function gradeRetry(k, uci) {
+  $("retryFb").innerHTML = `<div class="loading" style="padding:10px"><div class="spinner"></div>Checking…</div>`;
+  try {
+    const r = await fetch(`/api/practice/grade?fen=${encodeURIComponent(k.fen_before)}&move=${uci}`
+      + `&beginner=${REVIEW && REVIEW.beginner ? "true" : "false"}`);
+    const g = await r.json();
+    if (!r.ok) { $("retryFb").innerHTML = `<div class="warnnote">${g.detail || "That move isn't legal here."}</div>`; return; }
+    drawArrows([{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: "#6ea8df" }]);
+    const good = ["Best", "Excellent", "Good", "Book"].includes(g.cls);
+    if (good) {
+      RETRY.done = true;
+      $("retryFb").innerHTML = `<div class="okbanner">✓ <b>${g.played_san}</b> works (${g.cls.toLowerCase()}).
+        ${g.played_uci === k.best_uci ? "That's the engine's top choice." : `The engine's top choice was ${k.best_san}.`}</div>`;
+    } else {
+      $("retryFb").innerHTML = `<div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b></div>
+        ${g.coach ? coachHtml(g.coach) : `<div class="fbbody">${g.comment}</div>`}
+        <div class="hintsm" style="margin-top:6px">Try another move, or press “Show what happened”.</div>`;
+    }
+  } catch (e) {
+    $("retryFb").innerHTML = `<div class="warnnote">⚠ ${e.message}</div>`;
+  }
+}
+
+$("board").addEventListener("click", (e) => {
+  const el = e.target.closest(".sq");
+  if (el && RETRY) retrySquareClick(el.dataset.sq);
+});
 
 // Play the engine's suggested line out on the board: show the position after
 // line-move `idx`, with an arrow for that move. Driven by the engine-line chips.

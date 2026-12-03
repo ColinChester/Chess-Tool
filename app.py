@@ -296,6 +296,8 @@ def review(
     username: str = Query(..., min_length=1),
     uuid: str = Query(..., min_length=1),
     depth: int = Query(REVIEW_DEPTH, ge=8, le=20),
+    focus: Optional[str] = Query(None, max_length=40,
+                                 description="cause key of the player's focus habit"),
 ):
     """Move-by-move engine review of a single game."""
     uname = username.strip().lstrip("@").lower()
@@ -323,7 +325,7 @@ def review(
     pg = parse_game(raw, uname)
     if pg is None:
         raise HTTPException(status_code=422, detail="Could not parse that game.")
-    review = analyzer.review_game(pg, depth=depth)
+    review = analyzer.review_game(pg, depth=depth, focus_cause=focus)
     review["white"] = raw.get("white", {})
     review["black"] = raw.get("black", {})
     review["time_class"] = raw.get("time_class")
@@ -345,13 +347,14 @@ def practice_grade(
     fen: str = Query(..., min_length=10),
     move: str = Query(..., min_length=4, max_length=5, description="UCI, e.g. e2e4"),
     depth: int = Query(REVIEW_DEPTH, ge=8, le=20),
+    beginner: bool = Query(False, description="describe evals in words, not numbers"),
 ):
     """Grade a single move the player chose in a practice position."""
     analyzer = EngineAnalyzer.create()
     if analyzer is None:
         raise HTTPException(status_code=503,
                             detail="Stockfish is not installed; drills are unavailable.")
-    result = analyzer.grade_move(fen, move, depth=depth)
+    result = analyzer.grade_move(fen, move, depth=depth, beginner=beginner)
     if result.get("error"):
         code = 422 if result.get("illegal") else 400
         raise HTTPException(status_code=code, detail=result["error"])

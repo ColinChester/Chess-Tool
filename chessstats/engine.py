@@ -155,7 +155,8 @@ def classify_move(loss: int, is_best: bool, ply: int, in_opening: bool,
 
 
 def explain_move(cls: str, loss: int, before_mover: int, after_mover: int,
-                 played_san: str, best_san: Optional[str], signals: dict) -> Optional[str]:
+                 played_san: str, best_san: Optional[str], signals: dict,
+                 beginner: bool = False) -> Optional[str]:
     """A short, data-grounded note on why a move was good or bad. Evals are in
     centipawns from the moving side's perspective. `signals` carries facts mined
     from the engine's principal variations (see review_game)."""
@@ -196,7 +197,8 @@ def explain_move(cls: str, loss: int, before_mover: int, after_mover: int,
         why = ("captures material" if signals.get("best_is_capture")
                else "gives a strong check" if signals.get("best_is_check")
                else "keeps your edge")
-        return f"Best move — {played_san} {why} ({am:+.1f})."
+        return (f"Best move — {played_san} {why}." if beginner
+                else f"Best move — {played_san} {why} ({am:+.1f}).")
     return None
 
 
@@ -247,6 +249,69 @@ def coach_note(cls: str, before_mover: int, after_mover: int, played_san: str,
         "causes": [f["key"] for f in findings],
         "text": text,
     }
+
+
+ERROR_CLASSES = ("Miss", "Blunder", "Mistake", "Inaccuracy")
+START_FEN = chess.STARTING_FEN
+
+
+def select_key_moments(moves: List[dict], focus_cause: Optional[str] = None,
+                       limit: int = 3) -> List[dict]:
+    """Pick at most `limit` moments of the user's game to lead the review with:
+    the costliest mistake, one showing the pattern to work on (the player's
+    focus habit if given, else this game's most frequent cause), and one move
+    played well. Returned in game order."""
+    user = [m for m in moves if m.get("is_user")]
+    errors = [m for m in user if m["cls"] in ERROR_CLASSES and m["cls"] != "Inaccuracy"]
+    picked: List[tuple] = []          # (kind, move)
+    used = set()
+
+    def take(kind, m):
+        if m is not None and m["ply"] not in used and len(picked) < limit:
+            picked.append((kind, m))
+            used.add(m["ply"])
+
+    if errors:
+        take("biggest", max(errors, key=lambda m: m["cpl"]))
+    causes: Dict[str, int] = {}
+    for m in errors:
+        c = (m.get("coach") or {}).get("cause")
+        if c:
+            causes[c] = causes.get(c, 0) + 1
+    pattern = focus_cause if focus_cause in causes else (
+        max(causes, key=lambda k: (causes[k], -motifs.PRIORITY.index(k))) if causes else None)
+    if pattern:
+        same = [m for m in errors if (m.get("coach") or {}).get("cause") == pattern
+                and m["ply"] not in used]
+        if same:
+            take("pattern", max(same, key=lambda m: m["cpl"]))
+    good = [m for m in user if m["cls"] == "Best" and m["ply"] > 8]
+    if good:
+        # Prefer a best move with something to say about it (a winning
+        # capture or check, or keeping a big edge), then the latest one.
+        take("good", max(good, key=lambda m: (bool(m.get("explanation")), m["ply"])))
+
+    out = []
+    by_ply = {m["ply"]: m for m in moves}
+    for kind, m in sorted(picked, key=lambda km: km[1]["ply"]):
+        prev = by_ply.get(m["ply"] - 1)
+        coach = m.get("coach") or {}
+        title = {
+            "biggest": "Biggest mistake",
+            "pattern": f"Pattern to work on: {(coach.get('cause_label') or 'mistake').lower()}",
+            "good": "Well played",
+        }[kind]
+        if kind == "pattern" and focus_cause and pattern == focus_cause:
+            title = f"Your focus habit: {(coach.get('cause_label') or '').lower()}"
+        out.append({
+            "ply": m["ply"], "kind": kind, "title": title, "san": m["san"],
+            "move_no": m["move_no"], "side": m["side"], "cls": m["cls"],
+            "fen_before": prev["fen"] if prev else START_FEN,
+            "played_uci": m["uci"], "best_uci": m.get("best_uci"),
+            "best_san": m.get("best_san"), "coach": m.get("coach"),
+            "note": m.get("explanation") if kind == "good" else None,
+        })
+    return out
 
 
 def _is_endgame_board(board: chess.Board) -> bool:
@@ -550,7 +615,8 @@ class EngineAnalyzer:
         return results
 
     # -- single-game deep review ------------------------------------------
-    def review_game(self, g: ParsedGame, depth: int = 14) -> Dict:
+    def review_game(self, g: ParsedGame, depth: int = 14,
+                    focus_cause: Optional[str] = None) -> Dict:
         """Move-by-move review: best move + line, classification, eval, and
         explanations for the key moves (chess.com 'Game Review' style)."""
         user_white = g.user_color == chess.WHITE
@@ -676,7 +742,8 @@ class EngineAnalyzer:
                 for f in findings:
                     user_causes[f["key"]] = user_causes.get(f["key"], 0) + 1
             expl = coach["text"] if coach else explain_move(
-                cls, loss, before_mover, after_mover, played_san, best_san, signals)
+                cls, loss, before_mover, after_mover, played_san, best_san, signals,
+                beginner=beginner)
             out_moves.append({
                 "ply": i + 1, "move_no": i // 2 + 1, "side": "w" if side_white else "b",
                 "san": played_san, "uci": played.uci(), "fen": board.fen(),
@@ -701,6 +768,7 @@ class EngineAnalyzer:
             "initial_eval": _clamp(white_eval[0]) if white_eval else 0,
             "moves": out_moves, "summary": user_counts, "acpl": acpl, "depth": depth,
             "beginner": beginner, "user_causes": user_causes,
+            "key_moments": select_key_moments(out_moves, focus_cause),
         }
 
     def grade_move(self, fen: str, uci: str, depth: int = 14, beginner: bool = False) -> Dict:

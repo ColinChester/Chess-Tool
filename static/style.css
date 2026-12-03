@@ -604,3 +604,28 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .coach .cline.ask span:last-child { color: var(--accent); font-weight: 500; }
 .coach .cevals { font-size: 12px; color: var(--muted); }
 @media (max-width: 560px) { .coach .cline { grid-template-columns: 1fr; gap: 2px; } }
+
+/* ---- Review: key moments + retry ---- */
+.keymoments:empty { display: none; }
+.keymoments { margin-bottom: 12px; }
+.kmhead { font-weight: 600; margin-bottom: 8px; }
+.kmhead span { font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 6px; }
+.kmlist { display: flex; flex-direction: column; gap: 6px; }
+.km { display: flex; align-items: center; gap: 10px; text-align: left; width: 100%;
+  padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(138,147,165,.25);
+  background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.km:hover { border-color: var(--accent2); }
+.km.on { border-color: var(--accent2); background: var(--accent2-soft); }
+.km .kmno { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; background: var(--bad-soft); color: var(--bad); }
+.km-pattern .kmno { background: var(--warn-soft); color: var(--warn); }
+.km-good .kmno { background: var(--good-soft); color: var(--good); }
+.km .kmtext { display: flex; flex-direction: column; }
+.km .kmtitle { font-size: 13px; font-weight: 600; }
+.km .kmmove { font-size: 12px; color: var(--muted); }
+.kmbanner { font-weight: 600; margin-bottom: 6px; color: var(--warn); }
+.kmbanner.good { color: var(--good); }
+.kmactions { display: flex; gap: 8px; margin-top: 10px; }
+.retryfb:not(:empty) { margin-top: 10px; }
+.okbanner { padding: 10px 12px; border-radius: 10px; background: var(--good-soft); color: inherit; }
+#board .sq.psel { box-shadow: inset 0 0 0 3px var(--accent2); }

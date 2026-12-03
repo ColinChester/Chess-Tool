@@ -838,6 +838,24 @@ function gotoPly(ply) {
   renderMoveInfo(m);
 }
 
+// Three-line coaching for a costly move (what happened / what you missed /
+// next time ask), built from the server's verified facts.
+function coachHtml(c) {
+  if (!c) return "";
+  const row = (label, text, cls) => text
+    ? `<div class="cline ${cls}"><span class="clabel">${label}</span><span>${text}</span></div>` : "";
+  const cause = c.cause_label
+    ? `<span class="ccause ${c.kind === "process" ? "process" : "content"}">${c.cause_label}</span>` : "";
+  const also = (c.also || []).map((a) => `<span class="ccause also">${a}</span>`).join("");
+  return `<div class="coach">
+      <div class="chead">${cause}${also}<span class="cswing">${c.swing || ""}</span></div>
+      ${row("What happened", c.what || c.headline, "what")}
+      ${row("What you missed", c.missed, "missed")}
+      ${row("Next time, ask", c.ask, "ask")}
+      ${c.evals ? `<div class="cevals">${c.evals}</div>` : ""}
+    </div>`;
+}
+
 function renderMoveInfo(m) {
   if (!m) { $("moveinfo").innerHTML = `<div class="mibody">Starting position. Use ← / → to step through the game.</div>`; return; }
   const evalP = (m.eval / 100).toFixed(1);
@@ -850,7 +868,9 @@ function renderMoveInfo(m) {
     ? `<button id="lineBtn" class="linebtn">Show engine line ▸</button>
        <div id="engineLine" class="line hidden">Engine line — click a move to play it on the board: ${chips}</div>`
     : "";
-  const body = m.explanation
+  const body = m.coach
+    ? coachHtml(m.coach)
+    : m.explanation
     ? m.explanation
     : `${who} played <b>${m.san}</b>. Engine's choice: ${m.best_san || "—"}. Evaluation: ${evalP >= 0 ? "+" : ""}${evalP} (White).`;
   $("moveinfo").innerHTML = `
@@ -1055,7 +1075,7 @@ function renderDrillFeedback(g, d, ok) {
   $("drillFeedback").innerHTML = `
     <div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b>
       <span class="fbeval">eval ${evalTxt}</span></div>
-    <div class="fbbody">${g.comment}</div>
+    <div class="fbbody">${g.coach ? coachHtml(g.coach) : g.comment}</div>
     <div class="fbprinciple"><b>Why this matters:</b> ${d.principle}</div>
     ${showBest ? legend : ""}`;
 }

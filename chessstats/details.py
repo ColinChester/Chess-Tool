@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 
 import chess
 
+from .motifs import summarize_causes
 from .pgn import ParsedGame
 
 # Centipawn thresholds for "advantage / disadvantage" buckets (in cp).
@@ -489,13 +490,25 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
         f"Most of your errors happen in the {worst_stage}. Average centipawn loss: "
         f"{user['avg_cpl']}."))
 
+    causes = summarize_causes([getattr(e, "user_causes", {}) or {} for e in ge])
+    move_causes = [c for c in causes if c["key"] not in ("early_queen", "late_castle",
+                                                          "threw_win", "clock_panic")]
+    if move_causes:
+        top = move_causes[0]
+        others = ", ".join(f"{c['label'].lower()} ({c['count']})" for c in move_causes[1:3])
+        interp.append(_bad("Your most common mistake",
+            f"{top['label']}: {top['count']} times in {top['games']} analyzed games "
+            f"({top['per_game']} per game)." + (f" Next most common: {others}." if others else "")))
+
     improve = [
         "Do daily tactics puzzles to sharpen pattern recognition.",
         f"Slow down in the {worst_stage} — that's where you lose the most centipawns.",
         "Before every move, check all checks, captures and threats (yours and theirs).",
     ]
+    if move_causes:
+        improve.insert(0, f"Your habit to build: {move_causes[0]['ask']}")
     return {"key": "tactics", "label": "Tactics", "engine_required": False,
-            "user": user, "opponent": opp, "per_stage": stage,
+            "user": user, "opponent": opp, "per_stage": stage, "causes": causes,
             "interpretation": interp, "how_to_improve": improve}
 
 
@@ -664,6 +677,13 @@ def _tip_tactics(tip, sk, overall, details):
         rationale.append(
             "A large share of your losses come from missed or allowed tactics rather "
             "than from strategic misunderstandings — i.e. one-move oversights.")
+    top = next((c for c in (td.get("causes") or [])
+                if c["key"] not in ("early_queen", "late_castle", "threw_win", "clock_panic")), None)
+    if top:
+        rationale.append(
+            f"The pattern behind it: your most common mistake is “{top['label'].lower()}”, "
+            f"{top['count']} times in your last {top['games']} analyzed games. That's one habit "
+            f"away from fixed: {top['ask'][0].lower()}{top['ask'][1:]}")
     if adv0 and adv0.get("games"):
         rationale.append(
             f"It compounds downstream: you reached a winning position in {adv0['games']} "

@@ -559,6 +559,16 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .hintnote { background: var(--panel2); color: var(--text2); border: 1px solid var(--line); }
 .hintnote b { color: var(--text); }
 
+/* Your mistakes deck: reuses the drill card; only the empty state, hint stack
+   and verdict tags are its own. */
+.deckempty { padding: 22px; color: var(--text2); font-size: 13.5px; line-height: 1.6; }
+.deckempty p { margin: 0 0 12px; }
+.deckhints { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.deckhints:empty { display: none; }
+.fbhead .tag.deckok { background: var(--good-soft); color: var(--good); }
+.fbhead .tag.deckmiss { background: var(--warn-soft); color: var(--warn); }
+#deckHint:disabled { opacity: .5; cursor: default; }
+
 /* ===================== analysis board (sandbox) ===================== */
 .palette { display: flex; flex-wrap: wrap; gap: 6px; max-width: 384px; margin-top: 4px; }
 .pal { width: 42px; height: 42px; background: var(--sq-light); border: 1px solid transparent;

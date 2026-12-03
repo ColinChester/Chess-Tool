@@ -17,6 +17,7 @@ import chess
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from chessstats import __version__
 from chessstats import profile as player_profile
@@ -211,13 +212,17 @@ def _build_report(ctx: dict, evals: dict, now: float) -> dict:
 
 
 def _update_profile(username: str, parsed: List[ParsedGame], evals: dict) -> Optional[dict]:
-    """Record this report's engine findings in the player's profile and return
-    their current focus habit. None without engine data or with profiles off;
-    a profile problem is logged and never breaks the report."""
+    """Record this report's engine findings in the player's profile (cause
+    counts per game, and each mistake as a trainer card) and return their
+    current focus habit. None without engine data or with profiles off; a
+    profile problem is logged and never breaks the report."""
     if not evals or not player_profile.enabled():
         return None
     try:
         player_profile.record_games(username, parsed, evals)
+        mistakes = [m for ev in evals.values()
+                    for m in (getattr(ev, "user_mistakes_list", None) or [])]
+        player_profile.add_cards(username, mistakes)
         return player_profile.focus_habit(username)
     except Exception:
         log.exception("Could not update the player profile for %s", username)
@@ -377,6 +382,79 @@ def practice_grade(
         code = 422 if result.get("illegal") else 400
         raise HTTPException(status_code=code, detail=result["error"])
     return result
+
+
+# Grades that count as solving a trainer card when Stockfish judges the move.
+GOOD_CLASSES = ("Best", "Excellent", "Good", "Book")
+USERNAME_RE = r"^@?[A-Za-z0-9_-]{1,50}$"
+
+
+def _profile_user(username: str) -> str:
+    return username.strip().lstrip("@").lower()
+
+
+@app.get("/api/trainer/due")
+def trainer_due(
+    username: str = Query(..., min_length=1, max_length=51, pattern=USERNAME_RE),
+    limit: int = Query(10, ge=1, le=50),
+):
+    """The player's own mistakes that are due for review, focus habit first."""
+    if not player_profile.enabled():
+        return {"cards": [], "focus": None, "enabled": False}
+    uname = _profile_user(username)
+    cards = player_profile.due_cards(uname, limit=limit)
+    return {
+        "cards": [player_profile.card_view(c) for c in cards],
+        "focus": player_profile.current_habit_key(uname),
+        "enabled": True,
+    }
+
+
+class TrainerAnswer(BaseModel):
+    username: str = Field(..., min_length=1, max_length=51, pattern=USERNAME_RE)
+    card_id: str = Field(..., pattern=r"^[0-9a-f]{40}$")
+    uci: str = Field(..., pattern=r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+
+
+@app.post("/api/trainer/answer")
+def trainer_answer(body: TrainerAnswer):
+    """Grade a move for one trainer card and reschedule it. With Stockfish the
+    move counts if it's graded Good or better; without, it must be the engine
+    move stored with the card."""
+    if not player_profile.enabled():
+        raise HTTPException(status_code=503, detail="Player profiles are turned off on this server.")
+    uname = _profile_user(body.username)
+    card = player_profile.get_card(uname, body.card_id)
+    if card is None:
+        raise HTTPException(status_code=404, detail="No such card for this player.")
+
+    board = chess.Board(card["fen"])
+    mv = chess.Move.from_uci(body.uci)
+    if mv not in board.legal_moves and len(body.uci) == 4:
+        promo = chess.Move.from_uci(body.uci + "q")
+        if promo in board.legal_moves:
+            mv = promo
+    if mv not in board.legal_moves:
+        raise HTTPException(status_code=422, detail="That isn't a legal move here.")
+
+    out = {"played_san": board.san(mv), "best_san": card["best_san"],
+           "best_uci": card["best_uci"], "what": card["what"], "graded_by": "answer"}
+    analyzer = EngineAnalyzer.create()
+    graded = analyzer.grade_move(card["fen"], mv.uci(), depth=REVIEW_DEPTH) if analyzer else None
+    if graded and not graded.get("error"):
+        correct = graded["cls"] in GOOD_CLASSES
+        out.update(cls=graded["cls"], comment=graded["comment"], coach=graded["coach"],
+                   graded_by="engine")
+    else:
+        correct = mv.uci() == card["best_uci"]
+
+    now = time.time()
+    updated = player_profile.answer_card(uname, body.card_id, correct, now=now)
+    due = updated["due_at"] if updated else None
+    out.update(correct=correct, level=updated["level"] if updated else None,
+               retired=due is None,
+               next_due_days=None if due is None else round((due - now) / 86400, 3))
+    return out
 
 
 def _fen_error(board: chess.Board) -> Optional[str]:

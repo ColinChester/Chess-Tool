@@ -1072,6 +1072,7 @@ let P_ENGINE_OK = true, practiceLoaded = false;
 
 async function loadPractice() {
   renderPersonal();                     // refresh from the latest report each visit
+  loadDeck();
   if (practiceLoaded) return;
   try {
     const r = await fetch("/api/practice");
@@ -1129,7 +1130,12 @@ function fenPieces(fen) {
   return map;
 }
 
-function renderPBoard(fen, flip) {
+// Draws a clickable practice board. Defaults to the drill board; the mistake
+// deck passes its own element, selected square and click handler.
+function renderPBoard(fen, flip, opts = {}) {
+  const boardEl = opts.el || $("pboard");
+  const selSq = "sel" in opts ? opts.sel : P_SEL;
+  const onClick = opts.onClick || pSquareClick;
   const map = fenPieces(fen);
   let html = "";
   for (let dr = 0; dr < 8; dr++) {
@@ -1139,14 +1145,13 @@ function renderPBoard(fen, flip) {
       const name = "abcdefgh"[file] + rank;
       const ch = map[name];
       const dark = ((8 - rank) + file) % 2 === 1;
-      const sel = name === P_SEL ? " psel" : "";
+      const sel = name === selSq ? " psel" : "";
       const inner = ch ? `<span class="pc ${ch === ch.toUpperCase() ? "white" : "black"}">${PIECES[ch]}</span>` : "";
       html += `<div class="sq ${dark ? "dark" : "light"}${sel}" data-sq="${name}">${inner}</div>`;
     }
   }
-  const el = $("pboard");
-  el.innerHTML = html;
-  el.querySelectorAll(".sq").forEach((s) => s.onclick = () => pSquareClick(s.dataset.sq));
+  boardEl.innerHTML = html;
+  boardEl.querySelectorAll(".sq").forEach((s) => s.onclick = () => onClick(s.dataset.sq));
 }
 
 function loadDrill(i) {
@@ -1234,6 +1239,170 @@ $("drillReset").onclick = () => loadDrill(P_IDX);
 $("drillNext").onclick = () => {
   if (P_IDX >= P_DRILLS.length - 1) { P_SCORE = { good: 0, total: 0 }; loadDrill(0); }
   else loadDrill(P_IDX + 1);
+};
+
+/* ===================== your mistakes (spaced repetition) ===================== */
+// Positions where the player went wrong in their own games, served by
+// /api/trainer/due and graded by /api/trainer/answer. Reuses the drill board.
+const DECK_EMPTY = "Play and analyze a few games with Deep analysis on to build your deck.";
+let D_USER = null, D_CARDS = [], D_IDX = 0, D_SEL = null, D_DONE = false, D_BUSY = false;
+let D_HINTS = 0, D_SCORE = { good: 0, total: 0 };
+
+function deckUser() {
+  return LAST_REPORT && LAST_REPORT.player ? LAST_REPORT.player.username : null;
+}
+
+function deckMessage(html) {
+  $("deckBody").classList.add("hidden");
+  $("deckEmpty").classList.remove("hidden");
+  $("deckEmpty").innerHTML = html;
+  $("deckCounter").textContent = "Your deck";
+  $("deckTheme").textContent = "";
+}
+
+async function loadDeck(force = false) {
+  const user = deckUser();
+  if (!user) { D_USER = null; $("deckScore").textContent = ""; deckMessage(DECK_EMPTY); return; }
+  // Keep an in-progress session when coming back to the tab.
+  if (!force && user === D_USER && D_CARDS.length) return;
+  D_USER = user; D_CARDS = []; D_IDX = 0; D_SCORE = { good: 0, total: 0 };
+  $("deckScore").textContent = "";
+  deckMessage(`<div class="loading" style="padding:4px 0"><div class="spinner"></div>Loading your deck…</div>`);
+  try {
+    const r = await fetch(`/api/trainer/due?${new URLSearchParams({ username: user, limit: 10 })}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error((d && d.detail) || "Could not load your deck.");
+    if (d.enabled === false) { deckMessage("Your mistake deck is turned off on this server."); return; }
+    D_CARDS = d.cards || [];
+    if (!D_CARDS.length) { deckMessage(DECK_EMPTY); return; }
+    loadCard(0);
+  } catch (e) {
+    deckMessage(`<div class="warnnote">⚠ ${e.message}</div>`);
+  }
+}
+
+function deckFinished() {
+  const s = D_SCORE;
+  deckMessage(`<p>That's every card due for now — ${s.good} of ${s.total} solved.
+      Cards you missed come back in about ten minutes; the rest return over the coming days.</p>
+    <button id="deckAgain" class="btn-ghost">Check for due cards</button>`);
+  $("deckAgain").onclick = () => loadDeck(true);
+}
+
+function drawDeckBoard() {
+  const c = D_CARDS[D_IDX];
+  renderPBoard(c.fen, c.side === "black", { el: $("dboard"), sel: D_SEL, onClick: dSquareClick });
+}
+
+function loadCard(i) {
+  D_IDX = i; D_SEL = null; D_DONE = false; D_HINTS = 0;
+  const c = D_CARDS[i];
+  $("deckEmpty").classList.add("hidden");
+  $("deckBody").classList.remove("hidden");
+  drawDeckBoard();
+  $("deckCounter").textContent = `Card ${i + 1} / ${D_CARDS.length}`;
+  $("deckTheme").textContent = c.cause_label || "";
+  $("deckScore").textContent = D_SCORE.total ? `Solved ${D_SCORE.good}/${D_SCORE.total}` : "";
+  $("deckTurn").innerHTML = `<span class="turndot ${c.side}"></span>${c.side === "white" ? "White" : "Black"} to move — you, in one of your games. Click a piece, then its destination.`;
+  $("deckPrompt").innerHTML = `<b>${c.prompt}</b>`;
+  $("deckHints").innerHTML = "";
+  $("deckFeedback").innerHTML = "";
+  $("deckHint").classList.remove("hidden");
+  $("deckHint").textContent = "Show hint";
+  $("deckHint").disabled = false;
+  $("deckNext").classList.add("hidden");
+}
+
+function dSquareClick(sq) {
+  if (D_DONE || D_BUSY) return;
+  const c = D_CARDS[D_IDX];
+  const map = fenPieces(c.fen);
+  const sideWhite = c.side === "white";
+  const own = (s) => map[s] && (map[s] === map[s].toUpperCase()) === sideWhite;
+  if (D_SEL === null || own(sq)) {
+    D_SEL = own(sq) && sq !== D_SEL ? sq : null;
+    drawDeckBoard(); return;
+  }
+  let uci = D_SEL + sq;
+  if (map[D_SEL].toLowerCase() === "p" && (sq[1] === "8" || sq[1] === "1")) uci += "q";
+  submitCard(uci);
+}
+
+async function submitCard(uci) {
+  const c = D_CARDS[D_IDX];
+  D_BUSY = true;
+  $("deckFeedback").innerHTML = `<div class="loading" style="padding:14px"><div class="spinner"></div>Checking…</div>`;
+  try {
+    const r = await fetch("/api/trainer/answer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: D_USER, card_id: c.card_id, uci }),
+    });
+    const g = await r.json();
+    if (!r.ok) {
+      const msg = typeof (g && g.detail) === "string" ? g.detail : "That move didn't work — try again.";
+      $("deckFeedback").innerHTML = `<div class="warnnote">${msg}</div>`;
+      D_SEL = null; drawDeckBoard();
+      return;
+    }
+    D_DONE = true; D_SEL = null;
+    D_SCORE.total++; if (g.correct) D_SCORE.good++;
+    drawDeckBoard();
+    const arrows = [{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: g.correct ? "#7cc66e" : "#e0934a" }];
+    if (!g.correct && g.best_uci && g.best_uci.slice(0, 4) !== uci.slice(0, 4))
+      arrows.push({ from: g.best_uci.slice(0, 2), to: g.best_uci.slice(2, 4), color: "#6ea8df" });
+    drawArrowsOn($("dboard"), arrows, c.side === "black");
+    renderCardFeedback(g, c);
+    $("deckScore").textContent = `Solved ${D_SCORE.good}/${D_SCORE.total}`;
+    $("deckHint").classList.add("hidden");
+    $("deckNext").classList.remove("hidden");
+    $("deckNext").textContent = D_IDX >= D_CARDS.length - 1 ? "Finish ›" : "Next card ›";
+  } catch (e) {
+    $("deckFeedback").innerHTML = `<div class="warnnote">⚠ ${e.message}</div>`;
+  } finally {
+    D_BUSY = false;
+  }
+}
+
+function nextDueText(g) {
+  if (g.retired) return "Retired — you've learned this one.";
+  const d = g.next_due_days;
+  if (d === null || d === undefined) return "";
+  if (d < 1 / 24) return "This card comes back in about ten minutes.";
+  const days = Math.round(d);
+  return `This card comes back in ${days} day${days === 1 ? "" : "s"}.`;
+}
+
+function renderCardFeedback(g, c) {
+  const verdict = g.correct
+    ? `<span class="tag deckok">Solved</span>`
+    : `<span class="tag deckmiss">Not yet</span>`;
+  const cls = g.cls ? `<span class="tag cls-${g.cls}">${g.cls}</span>` : "";
+  const body = g.coach ? coachHtml(g.coach)
+    : g.comment ? g.comment
+    : g.correct ? `${g.played_san} is the move the engine found in your game.`
+    : `The engine's move here was <b>${g.best_san}</b>.`;
+  const legend = !g.correct && g.best_san
+    ? `<div class="alegend"><span class="adot warn"></span>your move<span class="adot best"></span>better move (${g.best_san})</div>` : "";
+  $("deckFeedback").innerHTML = `
+    <div class="fbhead">${verdict}${cls} <b>${g.played_san}</b>
+      <span class="fbeval">${nextDueText(g)}</span></div>
+    <div class="fbbody">${body}</div>
+    ${g.what ? `<div class="fbprinciple"><b>In your game, ${c.played_san}:</b> ${g.what}</div>` : ""}
+    ${legend}`;
+}
+
+$("deckHint").onclick = () => {
+  const c = D_CARDS[D_IDX];
+  if (!c || D_HINTS >= c.hints.length) return;
+  D_HINTS++;
+  $("deckHints").innerHTML = c.hints.slice(0, D_HINTS)
+    .map((h, i) => `<div class="hintnote">💡 <b>Hint ${i + 1}.</b> ${h}</div>`).join("");
+  $("deckHint").textContent = D_HINTS >= c.hints.length ? "No more hints" : "Another hint";
+  $("deckHint").disabled = D_HINTS >= c.hints.length;
+};
+$("deckNext").onclick = () => {
+  if (D_IDX >= D_CARDS.length - 1) deckFinished();
+  else loadCard(D_IDX + 1);
 };
 
 /* ===================== analysis board (sandbox) ===================== */

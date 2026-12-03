@@ -7,6 +7,10 @@ tell them how they're doing against their own past self, never against other
 players. A habit graduates once it has mostly gone away, and the next one on
 the ladder takes its place.
 
+The same store keeps the player's own mistakes as flash cards (the position
+before the move, the move they played, the engine's better move) and brings
+each one back on a spaced-repetition schedule until it sticks.
+
 Storage is a small SQLite file (stdlib sqlite3). Its path comes from the
 `PROFILE_DB` environment variable, defaulting to `.cache/profiles.sqlite3` in
 the repo; `PROFILE_DB=off` turns the profile off entirely (nothing is read or
@@ -15,6 +19,7 @@ is safe to use from the request threads and the background Deep jobs.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -24,7 +29,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional
 
-from .motifs import CAUSES
+import chess
+
+from .motifs import CAUSES, NAME
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent / ".cache" / "profiles.sqlite3"
 
@@ -56,6 +63,12 @@ IF_THEN: Dict[str, str] = {
     "late_castle": "When my knights and bishops are out, I'll castle before starting anything else.",
 }
 
+# Spaced repetition for the mistake trainer: days until a card comes back after
+# each correct answer in a row. A wrong answer sends it back to the start and
+# shows it again soon; a card answered right at the last step is retired.
+SCHEDULE_DAYS = [1, 3, 7, 14, 30, 90]
+RETRY_SECONDS = 10 * 60
+
 _LOCK = threading.Lock()
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -73,6 +86,23 @@ CREATE TABLE IF NOT EXISTS habits (
     baseline_per_game REAL NOT NULL,
     status TEXT NOT NULL,
     graduated_at REAL
+);
+CREATE TABLE IF NOT EXISTS cards (
+    username TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    fen TEXT NOT NULL,
+    best_uci TEXT NOT NULL,
+    best_san TEXT,
+    played_uci TEXT NOT NULL,
+    played_san TEXT,
+    cause TEXT,
+    what TEXT,
+    ask TEXT,
+    level INTEGER NOT NULL DEFAULT 0,
+    due_at REAL,
+    last_result TEXT,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (username, card_id)
 );
 """
 
@@ -306,4 +336,126 @@ def focus_habit(username: str, now: Optional[float] = None) -> Optional[dict]:
         "started_at": habit["started_at"],
         "status": status,
         "recent_wins": wins,
+    }
+
+
+# --------------------------------------------------------------------------
+# Own-mistake trainer (spaced repetition)
+# --------------------------------------------------------------------------
+
+def card_id(fen: str, played_uci: str) -> str:
+    """Stable id for a mistake: the same position and wrong move is one card."""
+    return hashlib.sha1(f"{fen}|{played_uci}".encode()).hexdigest()
+
+
+def add_cards(username: str, mistakes: List[dict], now: Optional[float] = None) -> int:
+    """Add the player's mistakes (GameEval.user_mistakes_list entries) as new
+    cards, due now. Cards already in the deck keep their schedule. Mistakes
+    without an engine best move are skipped. Returns the number added."""
+    if not enabled():
+        return 0
+    user, now = _user(username), _now(now)
+    rows = []
+    for m in mistakes:
+        if not m.get("best_uci") or not m.get("fen") or not m.get("played_uci"):
+            continue
+        rows.append((user, card_id(m["fen"], m["played_uci"]), m["fen"], m["best_uci"],
+                     m.get("best_san"), m["played_uci"], m.get("played_san"), m.get("cause"),
+                     m.get("what"), m.get("ask"), now, now))
+    if not rows:
+        return 0
+    with _db() as conn:
+        before = conn.total_changes
+        conn.executemany(
+            "INSERT OR IGNORE INTO cards (username, card_id, fen, best_uci, best_san, "
+            "played_uci, played_san, cause, what, ask, level, due_at, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)", rows)
+        return conn.total_changes - before
+
+
+def get_card(username: str, cid: str) -> Optional[dict]:
+    """One card as a dict, or None if the player has no such card."""
+    if not enabled():
+        return None
+    with _db() as conn:
+        row = conn.execute("SELECT * FROM cards WHERE username = ? AND card_id = ?",
+                           (_user(username), cid)).fetchone()
+    return dict(row) if row else None
+
+
+def due_cards(username: str, limit: int = 10, now: Optional[float] = None) -> List[dict]:
+    """Cards due for review: ones matching the current focus habit first,
+    then the longest overdue. Retired cards are never due."""
+    if not enabled():
+        return []
+    user, now = _user(username), _now(now)
+    with _db() as conn:
+        habit = _active(conn, user)
+        focus = habit["habit_key"] if habit else None
+        rows = conn.execute(
+            "SELECT * FROM cards WHERE username = ? AND due_at IS NOT NULL AND due_at <= ? "
+            "ORDER BY CASE WHEN cause = ? THEN 0 ELSE 1 END, due_at, created_at LIMIT ?",
+            (user, now, focus, max(0, int(limit)))).fetchall()
+    return [dict(r) for r in rows]
+
+
+def next_schedule(level: int, correct: bool, now: float) -> tuple:
+    """(new level, due_at) after an answer; due_at is None once retired."""
+    if not correct:
+        return 0, now + RETRY_SECONDS
+    if level >= len(SCHEDULE_DAYS):
+        return level + 1, None
+    return level + 1, now + SCHEDULE_DAYS[level] * 86400
+
+
+def answer_card(username: str, cid: str, correct: bool,
+                now: Optional[float] = None) -> Optional[dict]:
+    """Record an answer and reschedule the card. Returns the updated card, or
+    None if the player has no such card."""
+    if not enabled():
+        return None
+    user, now = _user(username), _now(now)
+    with _db() as conn:
+        row = conn.execute("SELECT * FROM cards WHERE username = ? AND card_id = ?",
+                           (user, cid)).fetchone()
+        if row is None:
+            return None
+        level, due = next_schedule(row["level"], correct, now)
+        conn.execute("UPDATE cards SET level = ?, due_at = ?, last_result = ? "
+                     "WHERE username = ? AND card_id = ?",
+                     (level, due, "correct" if correct else "wrong", user, cid))
+        card = dict(row)
+    card.update(level=level, due_at=due, last_result="correct" if correct else "wrong")
+    return card
+
+
+GENERIC_IDEA = "Check every capture and every check first, yours and your opponent's."
+
+
+def card_view(card: dict) -> dict:
+    """What the trainer shows for a card: the position, a prompt, and a hint
+    ladder (which piece, the idea, the move). The answer itself only appears
+    as the last hint."""
+    board = chess.Board(card["fen"])
+    cause = card.get("cause")
+    meta = CAUSES.get(cause or "", {})
+    hints = []
+    try:
+        best = chess.Move.from_uci(card["best_uci"])
+        piece = board.piece_at(best.from_square)
+        if piece is not None:
+            hints.append(f"Look at your {NAME[piece.piece_type]} on "
+                         f"{chess.square_name(best.from_square)}.")
+    except ValueError:
+        pass
+    hints.append(card.get("ask") or meta.get("ask") or GENERIC_IDEA)
+    if card.get("best_san"):
+        hints.append(f"The move is {card['best_san']}.")
+    played = card.get("played_san") or card["played_uci"]
+    return {
+        "card_id": card["card_id"], "fen": card["fen"],
+        "side": "white" if board.turn == chess.WHITE else "black",
+        "cause": cause, "cause_label": meta.get("label"), "kind": meta.get("kind"),
+        "prompt": f"Find a better move than {played}.",
+        "played_san": played, "hints": hints, "level": card["level"],
     }

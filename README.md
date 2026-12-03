@@ -90,6 +90,17 @@ by Stockfish, and you get a hint / retry / next-position flow with a running
 score. No chess.com account needed — drill FENs are generated from short,
 known-legal move sequences. See [`chessstats/practice.py`](chessstats/practice.py).
 
+### Your mistakes — a spaced-repetition trainer
+
+Above the curated drills, the Practice tab has a deck built from **your own
+games**: every mistake a Deep report finds (with the engine's better move)
+becomes a card showing the position before you went wrong. Find a better move
+than the one you played; hints come one at a time (which piece, the idea to
+look for, then the move). With Stockfish the move counts if it grades Good or
+better, otherwise it must be the engine's move. Solved cards come back after
+1, 3, 7, 14, 30 and 90 days and then retire; a miss resets the card and shows
+it again in ten minutes. Cards for your current focus habit come up first.
+
 ### Board — analysis sandbox
 
 A **Board** tab is a free-form analysis board: set up any position with
@@ -169,7 +180,7 @@ Spaces, Render, Fly.io). The on-disk engine cache (`.cache/`) is ephemeral on
 such hosts and is simply recomputed after a restart. If Stockfish ever isn't
 present, the app still runs and disables the deep-analysis endpoints.
 
-The player profiles (focus habit history) live in `.cache/profiles.sqlite3`
+The player profiles (focus habit history and the mistake deck) live in `.cache/profiles.sqlite3`
 too, and those can't be recomputed, so mount a volume over `.cache` to keep
 them across restarts and rebuilds:
 
@@ -185,7 +196,7 @@ docker run -p 8000:8000 -v chess-stats-cache:/app/.cache chess-stats
 | `REPORT_CACHE_MAX` | `100` | Most finished reports kept in memory (least recently used dropped first; 10 min TTL). |
 | `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
 | `DEEP_JOB_WORKERS` | `1` | Deep (Stockfish) report jobs that may run at once; extra jobs queue. |
-| `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history). `off` disables profiles: nothing is stored. |
+| `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history, mistake deck). `off` disables profiles: nothing is stored. |
 
 ```bash
 docker run -p 8000:8000 -e CHESSCOM_CONTACT=you@example.org chess-stats
@@ -214,6 +225,14 @@ pytest                     # Deep-job tests need Stockfish; they skip without it
   → the curated fundamentals guide + drill positions (no account needed).
 - `GET /api/practice/grade?fen=FEN&move=e2e4&depth=14`
   → grades a move (UCI) played from a drill position using Stockfish.
+- `GET /api/trainer/due?username=NAME&limit=10`
+  → `{cards: [{card_id, fen, side, cause, cause_label, kind, prompt, played_san,
+  hints[3], level}], focus, enabled}` — the player's mistake cards due now,
+  current focus habit first.
+- `POST /api/trainer/answer` with JSON `{username, card_id, uci}`
+  → `{correct, played_san, best_san, best_uci, what, graded_by, level, retired,
+  next_due_days}` plus `cls`, `comment` and `coach` when Stockfish graded it;
+  reschedules the card. 404 for an unknown card, 422 for an illegal move.
 - `GET /api/board/validate?fen=FEN`
   → legality/game-over check for a sandbox position.
 - `GET /api/board/move?fen=FEN&move=e2e4&depth=12`
@@ -232,7 +251,8 @@ chessstats/
   details.py            per-skill drill-down panels + endgame analysis
   engine.py             Stockfish: per-game eval, caching, and game review
   practice.py           curated fundamentals guide + drill positions
-  profile.py            player profile (SQLite): per-game mistake history + weekly focus habit
+  profile.py            player profile (SQLite): mistake history, weekly focus habit,
+                        own-mistake trainer cards (spaced repetition)
 static/                 dashboard (HTML/CSS/JS, Chart.js) — Analysis / Practice / Board tabs
 .cache/engine/          per-game engine results (auto-created)
 .cache/profiles.sqlite3 player profiles (auto-created; PROFILE_DB)

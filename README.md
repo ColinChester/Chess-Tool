@@ -122,6 +122,18 @@ python app.py            # or: uvicorn app:app --reload
 Open <http://127.0.0.1:8000>, enter a username, click **Analyze**.
 Deep-link: `http://127.0.0.1:8000/?u=YOUR_USERNAME`.
 
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The suite covers PGN/move parsing, the six skill scores and the Board
+endpoints. It never calls chess.com and forces Stockfish off, so it runs the
+same everywhere. GitHub Actions runs it on every push to `main` and every PR
+(`.github/workflows/tests.yml`).
+
 ## Deploy (Docker)
 
 The included `Dockerfile` bundles **Stockfish**, so the engine features work out

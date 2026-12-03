@@ -172,6 +172,7 @@ function render(d) {
   renderRadar(d.skills);
   renderRating(d.overall.rating_series);
   renderOpenings(d.skills.find((s) => s.key === "openings"));
+  renderFocus(d.focus_habit);
   renderTips(d.tips);
   renderGames(d.games || []);
   startStatusPolling();
@@ -225,6 +226,8 @@ function fmtStat(skill) {
       if (!s.qualifying_games) return s.note || "";
       return `Saved ${s.points_saved_games}/${s.qualifying_games} worse positions (${s.save_pct}%)`;
     case "tactics":
+      if (s.blunders_per_game != null)
+        return `${s.blunders_per_game} blunders · ${s.mistakes_per_game} mistakes per game`;
       return (s.avg_accuracy != null ? `${s.avg_accuracy}% avg accuracy · ` : "") +
         `${s.quick_wins} quick wins / ${s.quick_losses} quick losses`;
     default:
@@ -290,6 +293,40 @@ function renderTips(tips) {
     </div>`).join("");
   document.querySelectorAll("#tips .clickabletip").forEach((el) =>
     el.onclick = () => openTip(+el.dataset.i));
+}
+
+// "This week's focus": one habit at a time, measured against the player's own
+// starting rate (from /api/report's focus_habit; absent without engine data).
+const FOCUS_STATUS = {
+  new: ["Just started", "new"], improving: ["Improving", "improving"],
+  steady: ["Holding steady", "steady"], worse: ["Needs attention", "worse"],
+  graduated: ["Graduated", "graduated"],
+};
+function fmtRate(r) { return r === null || r === undefined ? "—" : (+r).toFixed(2).replace(/\.?0+$/, "") || "0"; }
+
+function renderFocus(f) {
+  const box = $("focusHabit");
+  if (!f) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  const [pill, cls] = FOCUS_STATUS[f.status] || [f.status, "steady"];
+  const games = f.games_since_start;
+  const current = f.current_per_game === null
+    ? `<span class="fval muted">after ${Math.max(0, 3 - games)} more game${3 - games === 1 ? "" : "s"}</span>`
+    : `<span class="fval">${fmtRate(f.current_per_game)}</span>`;
+  const wins = (f.recent_wins || []).map((w) => `<li>${w}</li>`).join("");
+  box.innerHTML = `<div class="focuscard">
+      <div class="fhead">
+        <span class="feyebrow">This week's focus</span>
+        <span class="fpill ${cls}">${pill}</span>
+      </div>
+      <div class="flabel">${f.label}</div>
+      <div class="fplan">${f.if_then}</div>
+      <div class="fstats">
+        <div><span class="fval">${fmtRate(f.baseline_per_game)}</span><span class="fcap">per game when you started</span></div>
+        <div>${current}<span class="fcap">per game since${games ? ` (${games} game${games === 1 ? "" : "s"})` : ""}</span></div>
+      </div>
+      ${wins ? `<ul class="fwins">${wins}</ul>` : ""}
+    </div>`;
+  box.classList.remove("hidden");
 }
 
 /* ---- charts ---- */
@@ -701,8 +738,11 @@ async function openReview(uuid) {
   $("reviewtitle").textContent = "Analyzing game with Stockfish…";
   $("movelist").innerHTML = `<div class="loading" style="padding:30px"><div class="spinner"></div>Reviewing every move…</div>`;
   $("moveinfo").innerHTML = ""; $("summarybar").innerHTML = ""; $("board").innerHTML = "";
+  $("keymoments").innerHTML = ""; RETRY = null;
   try {
-    const r = await fetch(`/api/review?username=${encodeURIComponent(CURRENT_USER)}&uuid=${encodeURIComponent(uuid)}`);
+    const focus = (LAST_REPORT && LAST_REPORT.focus_habit && LAST_REPORT.focus_habit.key) || "";
+    const r = await fetch(`/api/review?username=${encodeURIComponent(CURRENT_USER)}&uuid=${encodeURIComponent(uuid)}`
+      + (focus ? `&focus=${encodeURIComponent(focus)}` : ""));
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Review failed");
     REVIEW = d; REVIEW_PLY = 0;
@@ -710,7 +750,10 @@ async function openReview(uuid) {
     $("reviewtitle").innerHTML = `${w} vs ${b} · <span style="color:var(--muted)">${d.opening_name} · depth ${d.depth} · your ACPL ${d.acpl}</span>`;
     renderSummary(d.summary);
     renderMoveList(d.moves);
-    gotoPly(0);  // start from the beginning of the game
+    renderKeyMoments(d.key_moments);
+    // Lead with the key moments when there are any; otherwise start at move 1.
+    if (d.key_moments && d.key_moments.length) showMoment(0);
+    else gotoPly(0);
   } catch (e) {
     $("reviewtitle").textContent = "Review failed";
     $("movelist").innerHTML = `<div class="errorbox">⚠ ${e.message}</div>`;
@@ -757,7 +800,7 @@ function fenToBoard(fen, hl) {
     const dark = (r + f) % 2 === 1;
     const sqName = "abcdefgh"[f] + (8 - r);
     const isHl = hl && (hl.from === sqName || hl.to === sqName);
-    return `<div class="sq ${dark ? "dark" : "light"}${isHl ? " hl" : ""}">${inner}</div>`;
+    return `<div class="sq ${dark ? "dark" : "light"}${isHl ? " hl" : ""}" data-sq="${sqName}">${inner}</div>`;
   }
   $("board").innerHTML = html;
 }
@@ -807,6 +850,8 @@ const drawArrows = (arrows) => drawArrowsOn($("board"), arrows, false);
 
 function gotoPly(ply) {
   if (!REVIEW) return;
+  RETRY = null;
+  document.querySelectorAll("#keymoments .km").forEach((el) => el.classList.remove("on"));
   REVIEW_PLY = Math.max(0, Math.min(REVIEW.moves.length, ply));
   const moves = REVIEW.moves;
   let fen, evalCp, hl = null, m = null;
@@ -838,6 +883,24 @@ function gotoPly(ply) {
   renderMoveInfo(m);
 }
 
+// Three-line coaching for a costly move (what happened / what you missed /
+// next time ask), built from the server's verified facts.
+function coachHtml(c) {
+  if (!c) return "";
+  const row = (label, text, cls) => text
+    ? `<div class="cline ${cls}"><span class="clabel">${label}</span><span>${text}</span></div>` : "";
+  const cause = c.cause_label
+    ? `<span class="ccause ${c.kind === "process" ? "process" : "content"}">${c.cause_label}</span>` : "";
+  const also = (c.also || []).map((a) => `<span class="ccause also">${a}</span>`).join("");
+  return `<div class="coach">
+      <div class="chead">${cause}${also}<span class="cswing">${c.swing || ""}</span></div>
+      ${row("What happened", c.what || c.headline, "what")}
+      ${row("What you missed", c.missed, "missed")}
+      ${row("Next time, ask", c.ask, "ask")}
+      ${c.evals ? `<div class="cevals">${c.evals}</div>` : ""}
+    </div>`;
+}
+
 function renderMoveInfo(m) {
   if (!m) { $("moveinfo").innerHTML = `<div class="mibody">Starting position. Use ← / → to step through the game.</div>`; return; }
   const evalP = (m.eval / 100).toFixed(1);
@@ -850,13 +913,15 @@ function renderMoveInfo(m) {
     ? `<button id="lineBtn" class="linebtn">Show engine line ▸</button>
        <div id="engineLine" class="line hidden">Engine line — click a move to play it on the board: ${chips}</div>`
     : "";
-  const body = m.explanation
+  const body = m.coach
+    ? coachHtml(m.coach)
+    : m.explanation
     ? m.explanation
     : `${who} played <b>${m.san}</b>. Engine's choice: ${m.best_san || "—"}. Evaluation: ${evalP >= 0 ? "+" : ""}${evalP} (White).`;
   $("moveinfo").innerHTML = `
     <div class="mihead"><span class="tag cls-${m.cls}">${m.cls}</span>
       <b>${m.move_no}${m.side === "w" ? "." : "…"} ${m.san}</b>
-      <span style="color:var(--muted);font-size:12px">${who}${m.cpl ? " · −" + (m.cpl/100).toFixed(1) + " pawns" : ""}</span>
+      <span style="color:var(--muted);font-size:12px">${who}${m.cpl && !(REVIEW && REVIEW.beginner) ? " · −" + (m.cpl/100).toFixed(1) + " pawns" : ""}</span>
     </div>
     <div class="mibody">${body}</div>${lineBlock}`;
   const lineBtn = $("lineBtn");
@@ -869,6 +934,110 @@ function renderMoveInfo(m) {
   document.querySelectorAll("#engineLine .lnmv").forEach((el) =>
     el.onclick = () => previewLine(+el.dataset.i));
 }
+
+// ---- Key moments: lead the review with up to three moments, and let the
+// player retry a mistake on the board before seeing the answer. ----
+let RETRY = null;   // {k, sel, done} while a retry is in progress
+
+function renderKeyMoments(list) {
+  const box = $("keymoments");
+  if (!list || !list.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="kmhead">Key moments <span>start here, then step through the rest</span></div>
+    <div class="kmlist">${list.map((k, i) => `
+      <button class="km km-${k.kind}" data-i="${i}">
+        <span class="kmno">${i + 1}</span>
+        <span class="kmtext"><span class="kmtitle">${k.title}</span>
+        <span class="kmmove">${k.move_no}${k.side === "w" ? "." : "…"} ${k.san}</span></span>
+      </button>`).join("")}</div>`;
+  box.querySelectorAll(".km").forEach((el) => el.onclick = () => showMoment(+el.dataset.i));
+}
+
+function markMoment(i) {
+  document.querySelectorAll("#keymoments .km").forEach((el) =>
+    el.classList.toggle("on", +el.dataset.i === i));
+}
+
+function showMoment(i) {
+  const k = REVIEW && REVIEW.key_moments && REVIEW.key_moments[i];
+  if (!k) return;
+  if (k.kind === "good") {
+    gotoPly(k.ply);
+    markMoment(i);
+    $("moveinfo").insertAdjacentHTML("afterbegin",
+      `<div class="kmbanner good">${k.title}: you found the engine's top move here.</div>`);
+    return;
+  }
+  REVIEW_PLY = k.ply - 1;
+  document.querySelectorAll("#movelist .mv").forEach((el) => el.classList.remove("sel"));
+  RETRY = { k, sel: null, done: false };
+  markMoment(i);
+  fenToBoard(k.fen_before, null);
+  drawArrows([]);
+  const mv = `${k.move_no}${k.side === "w" ? "." : "…"}`;
+  $("navLabel").textContent = `Before ${mv} ${k.san}`;
+  $("moveinfo").innerHTML = `
+    <div class="kmbanner">${k.title}</div>
+    <div class="mibody">In the game you played <b>${k.san}</b> here. Can you find a better move?
+      Click one of your pieces, then where it should go.</div>
+    <div id="retryFb" class="retryfb"></div>
+    <div class="kmactions">
+      ${k.coach && k.coach.ask ? `<button id="kmHint" class="btn-ghost">Hint</button>` : ""}
+      <button id="kmReveal" class="btn-ghost">Show what happened</button>
+    </div>`;
+  const hint = $("kmHint");
+  if (hint) hint.onclick = () => {
+    $("retryFb").innerHTML = `<div class="hintnote">💡 ${k.coach.ask}</div>`;
+  };
+  $("kmReveal").onclick = () => { gotoPly(k.ply); markMoment(i); };
+}
+
+function retrySquareClick(sq) {
+  if (!RETRY || RETRY.done) return;
+  const k = RETRY.k;
+  const map = fenPieces(k.fen_before);
+  const white = k.fen_before.split(" ")[1] === "w";
+  const own = (s) => map[s] && (map[s] === map[s].toUpperCase()) === white;
+  const hl = (s) => document.querySelectorAll("#board .sq").forEach((el) =>
+    el.classList.toggle("psel", el.dataset.sq === s));
+  if (RETRY.sel === null || own(sq)) {
+    if (!own(sq)) return;
+    RETRY.sel = sq === RETRY.sel ? null : sq;
+    hl(RETRY.sel);
+    return;
+  }
+  let uci = RETRY.sel + sq;
+  if (map[RETRY.sel].toLowerCase() === "p" && (sq[1] === "8" || sq[1] === "1")) uci += "q";
+  RETRY.sel = null; hl(null);
+  gradeRetry(k, uci);
+}
+
+async function gradeRetry(k, uci) {
+  $("retryFb").innerHTML = `<div class="loading" style="padding:10px"><div class="spinner"></div>Checking…</div>`;
+  try {
+    const r = await fetch(`/api/practice/grade?fen=${encodeURIComponent(k.fen_before)}&move=${uci}`
+      + `&beginner=${REVIEW && REVIEW.beginner ? "true" : "false"}`);
+    const g = await r.json();
+    if (!r.ok) { $("retryFb").innerHTML = `<div class="warnnote">${g.detail || "That move isn't legal here."}</div>`; return; }
+    drawArrows([{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: "#6ea8df" }]);
+    const good = ["Best", "Excellent", "Good", "Book"].includes(g.cls);
+    if (good) {
+      RETRY.done = true;
+      $("retryFb").innerHTML = `<div class="okbanner">✓ <b>${g.played_san}</b> works (${g.cls.toLowerCase()}).
+        ${g.played_uci === k.best_uci ? "That's the engine's top choice." : `The engine's top choice was ${k.best_san}.`}</div>`;
+    } else {
+      $("retryFb").innerHTML = `<div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b></div>
+        ${g.coach ? coachHtml(g.coach) : `<div class="fbbody">${g.comment}</div>`}
+        <div class="hintsm" style="margin-top:6px">Try another move, or press “Show what happened”.</div>`;
+    }
+  } catch (e) {
+    $("retryFb").innerHTML = `<div class="warnnote">⚠ ${e.message}</div>`;
+  }
+}
+
+$("board").addEventListener("click", (e) => {
+  const el = e.target.closest(".sq");
+  if (el && RETRY) retrySquareClick(el.dataset.sq);
+});
 
 // Play the engine's suggested line out on the board: show the position after
 // line-move `idx`, with an arrow for that move. Driven by the engine-line chips.
@@ -905,6 +1074,7 @@ let P_ENGINE_OK = true, practiceLoaded = false;
 
 async function loadPractice() {
   renderPersonal();                     // refresh from the latest report each visit
+  loadDeck();
   if (practiceLoaded) return;
   try {
     const r = await fetch("/api/practice");
@@ -962,7 +1132,12 @@ function fenPieces(fen) {
   return map;
 }
 
-function renderPBoard(fen, flip) {
+// Draws a clickable practice board. Defaults to the drill board; the mistake
+// deck passes its own element, selected square and click handler.
+function renderPBoard(fen, flip, opts = {}) {
+  const boardEl = opts.el || $("pboard");
+  const selSq = "sel" in opts ? opts.sel : P_SEL;
+  const onClick = opts.onClick || pSquareClick;
   const map = fenPieces(fen);
   let html = "";
   for (let dr = 0; dr < 8; dr++) {
@@ -972,14 +1147,13 @@ function renderPBoard(fen, flip) {
       const name = "abcdefgh"[file] + rank;
       const ch = map[name];
       const dark = ((8 - rank) + file) % 2 === 1;
-      const sel = name === P_SEL ? " psel" : "";
+      const sel = name === selSq ? " psel" : "";
       const inner = ch ? `<span class="pc ${ch === ch.toUpperCase() ? "white" : "black"}">${PIECES[ch]}</span>` : "";
       html += `<div class="sq ${dark ? "dark" : "light"}${sel}" data-sq="${name}">${inner}</div>`;
     }
   }
-  const el = $("pboard");
-  el.innerHTML = html;
-  el.querySelectorAll(".sq").forEach((s) => s.onclick = () => pSquareClick(s.dataset.sq));
+  boardEl.innerHTML = html;
+  boardEl.querySelectorAll(".sq").forEach((s) => s.onclick = () => onClick(s.dataset.sq));
 }
 
 function loadDrill(i) {
@@ -1055,7 +1229,7 @@ function renderDrillFeedback(g, d, ok) {
   $("drillFeedback").innerHTML = `
     <div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b>
       <span class="fbeval">eval ${evalTxt}</span></div>
-    <div class="fbbody">${g.comment}</div>
+    <div class="fbbody">${g.coach ? coachHtml(g.coach) : g.comment}</div>
     <div class="fbprinciple"><b>Why this matters:</b> ${d.principle}</div>
     ${showBest ? legend : ""}`;
 }
@@ -1067,6 +1241,170 @@ $("drillReset").onclick = () => loadDrill(P_IDX);
 $("drillNext").onclick = () => {
   if (P_IDX >= P_DRILLS.length - 1) { P_SCORE = { good: 0, total: 0 }; loadDrill(0); }
   else loadDrill(P_IDX + 1);
+};
+
+/* ===================== your mistakes (spaced repetition) ===================== */
+// Positions where the player went wrong in their own games, served by
+// /api/trainer/due and graded by /api/trainer/answer. Reuses the drill board.
+const DECK_EMPTY = "Play and analyze a few games with Deep analysis on to build your deck.";
+let D_USER = null, D_CARDS = [], D_IDX = 0, D_SEL = null, D_DONE = false, D_BUSY = false;
+let D_HINTS = 0, D_SCORE = { good: 0, total: 0 };
+
+function deckUser() {
+  return LAST_REPORT && LAST_REPORT.player ? LAST_REPORT.player.username : null;
+}
+
+function deckMessage(html) {
+  $("deckBody").classList.add("hidden");
+  $("deckEmpty").classList.remove("hidden");
+  $("deckEmpty").innerHTML = html;
+  $("deckCounter").textContent = "Your deck";
+  $("deckTheme").textContent = "";
+}
+
+async function loadDeck(force = false) {
+  const user = deckUser();
+  if (!user) { D_USER = null; $("deckScore").textContent = ""; deckMessage(DECK_EMPTY); return; }
+  // Keep an in-progress session when coming back to the tab.
+  if (!force && user === D_USER && D_CARDS.length) return;
+  D_USER = user; D_CARDS = []; D_IDX = 0; D_SCORE = { good: 0, total: 0 };
+  $("deckScore").textContent = "";
+  deckMessage(`<div class="loading" style="padding:4px 0"><div class="spinner"></div>Loading your deck…</div>`);
+  try {
+    const r = await fetch(`/api/trainer/due?${new URLSearchParams({ username: user, limit: 10 })}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error((d && d.detail) || "Could not load your deck.");
+    if (d.enabled === false) { deckMessage("Your mistake deck is turned off on this server."); return; }
+    D_CARDS = d.cards || [];
+    if (!D_CARDS.length) { deckMessage(DECK_EMPTY); return; }
+    loadCard(0);
+  } catch (e) {
+    deckMessage(`<div class="warnnote">⚠ ${e.message}</div>`);
+  }
+}
+
+function deckFinished() {
+  const s = D_SCORE;
+  deckMessage(`<p>That's every card due for now — ${s.good} of ${s.total} solved.
+      Cards you missed come back in about ten minutes; the rest return over the coming days.</p>
+    <button id="deckAgain" class="btn-ghost">Check for due cards</button>`);
+  $("deckAgain").onclick = () => loadDeck(true);
+}
+
+function drawDeckBoard() {
+  const c = D_CARDS[D_IDX];
+  renderPBoard(c.fen, c.side === "black", { el: $("dboard"), sel: D_SEL, onClick: dSquareClick });
+}
+
+function loadCard(i) {
+  D_IDX = i; D_SEL = null; D_DONE = false; D_HINTS = 0;
+  const c = D_CARDS[i];
+  $("deckEmpty").classList.add("hidden");
+  $("deckBody").classList.remove("hidden");
+  drawDeckBoard();
+  $("deckCounter").textContent = `Card ${i + 1} / ${D_CARDS.length}`;
+  $("deckTheme").textContent = c.cause_label || "";
+  $("deckScore").textContent = D_SCORE.total ? `Solved ${D_SCORE.good}/${D_SCORE.total}` : "";
+  $("deckTurn").innerHTML = `<span class="turndot ${c.side}"></span>${c.side === "white" ? "White" : "Black"} to move — you, in one of your games. Click a piece, then its destination.`;
+  $("deckPrompt").innerHTML = `<b>${c.prompt}</b>`;
+  $("deckHints").innerHTML = "";
+  $("deckFeedback").innerHTML = "";
+  $("deckHint").classList.remove("hidden");
+  $("deckHint").textContent = "Show hint";
+  $("deckHint").disabled = false;
+  $("deckNext").classList.add("hidden");
+}
+
+function dSquareClick(sq) {
+  if (D_DONE || D_BUSY) return;
+  const c = D_CARDS[D_IDX];
+  const map = fenPieces(c.fen);
+  const sideWhite = c.side === "white";
+  const own = (s) => map[s] && (map[s] === map[s].toUpperCase()) === sideWhite;
+  if (D_SEL === null || own(sq)) {
+    D_SEL = own(sq) && sq !== D_SEL ? sq : null;
+    drawDeckBoard(); return;
+  }
+  let uci = D_SEL + sq;
+  if (map[D_SEL].toLowerCase() === "p" && (sq[1] === "8" || sq[1] === "1")) uci += "q";
+  submitCard(uci);
+}
+
+async function submitCard(uci) {
+  const c = D_CARDS[D_IDX];
+  D_BUSY = true;
+  $("deckFeedback").innerHTML = `<div class="loading" style="padding:14px"><div class="spinner"></div>Checking…</div>`;
+  try {
+    const r = await fetch("/api/trainer/answer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: D_USER, card_id: c.card_id, uci }),
+    });
+    const g = await r.json();
+    if (!r.ok) {
+      const msg = typeof (g && g.detail) === "string" ? g.detail : "That move didn't work — try again.";
+      $("deckFeedback").innerHTML = `<div class="warnnote">${msg}</div>`;
+      D_SEL = null; drawDeckBoard();
+      return;
+    }
+    D_DONE = true; D_SEL = null;
+    D_SCORE.total++; if (g.correct) D_SCORE.good++;
+    drawDeckBoard();
+    const arrows = [{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: g.correct ? "#7cc66e" : "#e0934a" }];
+    if (!g.correct && g.best_uci && g.best_uci.slice(0, 4) !== uci.slice(0, 4))
+      arrows.push({ from: g.best_uci.slice(0, 2), to: g.best_uci.slice(2, 4), color: "#6ea8df" });
+    drawArrowsOn($("dboard"), arrows, c.side === "black");
+    renderCardFeedback(g, c);
+    $("deckScore").textContent = `Solved ${D_SCORE.good}/${D_SCORE.total}`;
+    $("deckHint").classList.add("hidden");
+    $("deckNext").classList.remove("hidden");
+    $("deckNext").textContent = D_IDX >= D_CARDS.length - 1 ? "Finish ›" : "Next card ›";
+  } catch (e) {
+    $("deckFeedback").innerHTML = `<div class="warnnote">⚠ ${e.message}</div>`;
+  } finally {
+    D_BUSY = false;
+  }
+}
+
+function nextDueText(g) {
+  if (g.retired) return "Retired — you've learned this one.";
+  const d = g.next_due_days;
+  if (d === null || d === undefined) return "";
+  if (d < 1 / 24) return "This card comes back in about ten minutes.";
+  const days = Math.round(d);
+  return `This card comes back in ${days} day${days === 1 ? "" : "s"}.`;
+}
+
+function renderCardFeedback(g, c) {
+  const verdict = g.correct
+    ? `<span class="tag deckok">Solved</span>`
+    : `<span class="tag deckmiss">Not yet</span>`;
+  const cls = g.cls ? `<span class="tag cls-${g.cls}">${g.cls}</span>` : "";
+  const body = g.coach ? coachHtml(g.coach)
+    : g.comment ? g.comment
+    : g.correct ? `${g.played_san} is the move the engine found in your game.`
+    : `The engine's move here was <b>${g.best_san}</b>.`;
+  const legend = !g.correct && g.best_san
+    ? `<div class="alegend"><span class="adot warn"></span>your move<span class="adot best"></span>better move (${g.best_san})</div>` : "";
+  $("deckFeedback").innerHTML = `
+    <div class="fbhead">${verdict}${cls} <b>${g.played_san}</b>
+      <span class="fbeval">${nextDueText(g)}</span></div>
+    <div class="fbbody">${body}</div>
+    ${g.what ? `<div class="fbprinciple"><b>In your game, ${c.played_san}:</b> ${g.what}</div>` : ""}
+    ${legend}`;
+}
+
+$("deckHint").onclick = () => {
+  const c = D_CARDS[D_IDX];
+  if (!c || D_HINTS >= c.hints.length) return;
+  D_HINTS++;
+  $("deckHints").innerHTML = c.hints.slice(0, D_HINTS)
+    .map((h, i) => `<div class="hintnote">💡 <b>Hint ${i + 1}.</b> ${h}</div>`).join("");
+  $("deckHint").textContent = D_HINTS >= c.hints.length ? "No more hints" : "Another hint";
+  $("deckHint").disabled = D_HINTS >= c.hints.length;
+};
+$("deckNext").onclick = () => {
+  if (D_IDX >= D_CARDS.length - 1) deckFinished();
+  else loadCard(D_IDX + 1);
 };
 
 /* ===================== analysis board (sandbox) ===================== */

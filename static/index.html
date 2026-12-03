@@ -100,6 +100,7 @@
         </div>
         <div class="card">
           <h3>Personalized tips</h3>
+          <div id="focusHabit" class="hidden"></div>
           <div id="tips"></div>
         </div>
       </div>
@@ -120,6 +121,31 @@
         in each position and Stockfish grades it with coaching. No account needed.</p>
 
       <div id="practicePersonal"></div>
+
+      <h3 class="sectionhead">Your mistakes <span class="hintsm">— positions from your own games; each comes back on a schedule until it sticks</span></h3>
+      <div id="deckCard" class="card drillcard">
+        <div class="drillbar">
+          <span id="deckCounter" class="drillcounter">Your deck</span>
+          <span id="deckTheme" class="drilltheme"></span>
+          <span id="deckScore" class="drillscore"></span>
+        </div>
+        <div id="deckEmpty" class="deckempty hidden"></div>
+        <div id="deckBody" class="drillbody hidden">
+          <div class="drillleft">
+            <div id="dboard" class="board pboard"></div>
+            <div id="deckTurn" class="drillturn"></div>
+          </div>
+          <div class="drillright">
+            <div id="deckPrompt" class="drillprompt"></div>
+            <div id="deckHints" class="deckhints"></div>
+            <div id="deckFeedback" class="drillfeedback"></div>
+            <div class="drillactions">
+              <button id="deckHint" class="btn-ghost">Show hint</button>
+              <button id="deckNext" class="btn-primary hidden">Next card ›</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <h3 class="sectionhead">Your game plan — fundamentals to follow</h3>
       <div id="guide" class="guidegrid"></div>
@@ -234,6 +260,7 @@
           <div id="summarybar" class="summarybar"></div>
         </div>
         <div class="reviewright">
+          <div id="keymoments" class="keymoments"></div>
           <div id="movelist" class="movelist"></div>
           <div id="moveinfo" class="moveinfo"></div>
         </div>
@@ -258,6 +285,6 @@
     </div>
   </main>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>

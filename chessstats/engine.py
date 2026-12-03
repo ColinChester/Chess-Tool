@@ -29,6 +29,7 @@ from typing import Dict, List, Optional
 
 import chess
 
+from . import motifs
 from .pgn import ParsedGame
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache" / "engine"
@@ -154,7 +155,8 @@ def classify_move(loss: int, is_best: bool, ply: int, in_opening: bool,
 
 
 def explain_move(cls: str, loss: int, before_mover: int, after_mover: int,
-                 played_san: str, best_san: Optional[str], signals: dict) -> Optional[str]:
+                 played_san: str, best_san: Optional[str], signals: dict,
+                 beginner: bool = False) -> Optional[str]:
     """A short, data-grounded note on why a move was good or bad. Evals are in
     centipawns from the moving side's perspective. `signals` carries facts mined
     from the engine's principal variations (see review_game)."""
@@ -195,8 +197,121 @@ def explain_move(cls: str, loss: int, before_mover: int, after_mover: int,
         why = ("captures material" if signals.get("best_is_capture")
                else "gives a strong check" if signals.get("best_is_check")
                else "keeps your edge")
-        return f"Best move — {played_san} {why} ({am:+.1f})."
+        return (f"Best move — {played_san} {why}." if beginner
+                else f"Best move — {played_san} {why} ({am:+.1f}).")
     return None
+
+
+# Below this rating, coaching text describes the position in words ("winning",
+# "about equal") instead of pawn-unit evaluations.
+BEGINNER_RATING = 1200
+
+
+def coach_note(cls: str, before_mover: int, after_mover: int, played_san: str,
+               best_san: Optional[str], findings: List[dict], *,
+               reply_san: Optional[str] = None, beginner: bool = False,
+               you: bool = True, mover_name: str = "You") -> Optional[dict]:
+    """Three-line coaching for a costly move: what happened, what was missed,
+    and the question to ask next time. Every piece and square in the text
+    comes from `findings` (see motifs.py) or from the engine's moves; when no
+    cause could be verified we fall back to the engine's reply and best move.
+    Returns None for moves that weren't errors."""
+    if cls not in ("Inaccuracy", "Mistake", "Blunder", "Miss"):
+        return None
+    sev = {"Inaccuracy": "an inaccuracy", "Mistake": "a mistake",
+           "Blunder": "a blunder", "Miss": "a missed win"}[cls]
+    primary = findings[0] if findings else None
+    headline = f"{played_san} is {sev}."
+    if primary:
+        what, missed, ask = primary["what"], primary.get("missed"), primary["ask"]
+    else:
+        what = f"It allows {reply_san}." if reply_san and cls != "Inaccuracy" else None
+        missed, ask = None, None
+    if not missed and best_san and best_san != played_san:
+        missed = f"A better move was {best_san}."
+    if not ask and cls != "Inaccuracy":
+        ask = "Before you move, check every capture and check your opponent has in reply."
+    swing = motifs.swing_words(before_mover, after_mover, mover_name)
+    evals = None if beginner else (
+        f"Evaluation {before_mover / 100:+.1f} to {after_mover / 100:+.1f} for the side that moved.")
+    also = [f["label"] for f in findings[1:]
+            if f["key"] in ("threw_win", "clock_panic")]
+    parts = [headline, what, missed, swing, evals]
+    text = " ".join(p for p in parts if p)
+    if ask:
+        text += f" Next time: {ask[0].lower()}{ask[1:]}" if you else ""
+    return {
+        "headline": headline, "what": what, "missed": missed, "ask": ask if you else None,
+        "swing": swing, "evals": evals, "also": also,
+        "cause": primary["key"] if primary else None,
+        "cause_label": primary["label"] if primary else None,
+        "kind": primary["kind"] if primary else None,
+        "causes": [f["key"] for f in findings],
+        "text": text,
+    }
+
+
+ERROR_CLASSES = ("Miss", "Blunder", "Mistake", "Inaccuracy")
+START_FEN = chess.STARTING_FEN
+
+
+def select_key_moments(moves: List[dict], focus_cause: Optional[str] = None,
+                       limit: int = 3) -> List[dict]:
+    """Pick at most `limit` moments of the user's game to lead the review with:
+    the costliest mistake, one showing the pattern to work on (the player's
+    focus habit if given, else this game's most frequent cause), and one move
+    played well. Returned in game order."""
+    user = [m for m in moves if m.get("is_user")]
+    errors = [m for m in user if m["cls"] in ERROR_CLASSES and m["cls"] != "Inaccuracy"]
+    picked: List[tuple] = []          # (kind, move)
+    used = set()
+
+    def take(kind, m):
+        if m is not None and m["ply"] not in used and len(picked) < limit:
+            picked.append((kind, m))
+            used.add(m["ply"])
+
+    if errors:
+        take("biggest", max(errors, key=lambda m: m["cpl"]))
+    causes: Dict[str, int] = {}
+    for m in errors:
+        c = (m.get("coach") or {}).get("cause")
+        if c:
+            causes[c] = causes.get(c, 0) + 1
+    pattern = focus_cause if focus_cause in causes else (
+        max(causes, key=lambda k: (causes[k], -motifs.PRIORITY.index(k))) if causes else None)
+    if pattern:
+        same = [m for m in errors if (m.get("coach") or {}).get("cause") == pattern
+                and m["ply"] not in used]
+        if same:
+            take("pattern", max(same, key=lambda m: m["cpl"]))
+    good = [m for m in user if m["cls"] == "Best" and m["ply"] > 8]
+    if good:
+        # Prefer a best move with something to say about it (a winning
+        # capture or check, or keeping a big edge), then the latest one.
+        take("good", max(good, key=lambda m: (bool(m.get("explanation")), m["ply"])))
+
+    out = []
+    by_ply = {m["ply"]: m for m in moves}
+    for kind, m in sorted(picked, key=lambda km: km[1]["ply"]):
+        prev = by_ply.get(m["ply"] - 1)
+        coach = m.get("coach") or {}
+        title = {
+            "biggest": "Biggest mistake",
+            "pattern": f"Pattern to work on: {(coach.get('cause_label') or 'mistake').lower()}",
+            "good": "Well played",
+        }[kind]
+        if kind == "pattern" and focus_cause and pattern == focus_cause:
+            title = f"Your focus habit: {(coach.get('cause_label') or '').lower()}"
+        out.append({
+            "ply": m["ply"], "kind": kind, "title": title, "san": m["san"],
+            "move_no": m["move_no"], "side": m["side"], "cls": m["cls"],
+            "fen_before": prev["fen"] if prev else START_FEN,
+            "played_uci": m["uci"], "best_uci": m.get("best_uci"),
+            "best_san": m.get("best_san"), "coach": m.get("coach"),
+            "note": m.get("explanation") if kind == "good" else None,
+        })
+    return out
 
 
 def _is_endgame_board(board: chess.Board) -> bool:
@@ -233,6 +348,10 @@ class GameEval:
     endgame_entry_ply: Optional[int] = None     # ply index the endgame began
     reached_endgame: bool = False
     user_eval_curve: List[int] = field(default_factory=list)  # cp user POV per ply
+    # Named causes of the user's mistakes (motifs.CAUSES keys -> count), and
+    # the mistake positions themselves (for the personal trainer).
+    user_causes: Dict[str, int] = field(default_factory=dict)
+    user_mistakes_list: List[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return self.__dict__
@@ -294,9 +413,9 @@ class EngineAnalyzer:
     # -- cache -------------------------------------------------------------
     def _cache_key(self, g: ParsedGame) -> str:
         raw = g.uuid or g.url or "".join(m.san for m in g.moves)
-        # Bump the schema tag (v2) whenever GameEval's fields change so stale
+        # Bump the schema tag (v3) whenever GameEval's fields change so stale
         # cache entries are recomputed rather than loaded with missing fields.
-        h = hashlib.sha1(f"{raw}|d{self.depth}|v2".encode()).hexdigest()[:20]
+        h = hashlib.sha1(f"{raw}|d{self.depth}|v3".encode()).hexdigest()[:20]
         return h
 
     def _cache_path(self, g: ParsedGame) -> Path:
@@ -314,6 +433,18 @@ class EngineAnalyzer:
         score = info["score"].white().score(mate_score=CLAMP)
         return int(score) if score is not None else 0
 
+    def _analyse(self, engine, board: chess.Board):
+        """(cp, mate, pv) from White's point of view; pv capped at 6 moves."""
+        if board.is_game_over():
+            outcome = board.outcome()
+            if outcome is None or outcome.winner is None:
+                return 0, None, []
+            return (CLAMP if outcome.winner == chess.WHITE else -CLAMP), None, []
+        info = engine.analyse(board, self._chess_engine.Limit(depth=self.depth))
+        ws = info["score"].white()
+        sc = ws.score(mate_score=CLAMP)
+        return (int(sc) if sc is not None else 0), ws.mate(), list(info.get("pv", []))[:6]
+
     def _eval_game(self, engine, g: ParsedGame) -> GameEval:
         user_white = g.user_color == chess.WHITE
         ge = GameEval(
@@ -323,14 +454,24 @@ class EngineAnalyzer:
         )
 
         board = chess.Board()
-        # Evaluate the starting position, then every position after each move.
-        white_curve = [self._white_pov_cp(engine, board)]
+        # Evaluate the starting position, then every position after each move,
+        # keeping each position's best line and mate distance for diagnosis.
+        cp0, mate0, pv0 = self._analyse(engine, board)
+        white_curve, white_mate, pvs = [cp0], [mate0], [pv0]
+        boards: List[chess.Board] = []
+        played: List[chess.Move] = []
         for m in g.moves:
             try:
-                board.push_san(m.san)
+                mv = board.parse_san(m.san)
             except Exception:
                 break
-            white_curve.append(self._white_pov_cp(engine, board))
+            boards.append(board.copy())
+            played.append(mv)
+            board.push(mv)
+            cp, mate, pv = self._analyse(engine, board)
+            white_curve.append(cp)
+            white_mate.append(mate)
+            pvs.append(pv)
 
         # User-POV eval curve.
         ge.user_eval_curve = [c if user_white else -c for c in white_curve]
@@ -356,11 +497,18 @@ class EngineAnalyzer:
                 if loss >= BLUNDER: ge.user_blunders += 1
                 elif loss >= MISTAKE: ge.user_mistakes += 1
                 elif loss >= INACCURACY: ge.user_inaccuracies += 1
+                if loss >= MISTAKE and i < len(played):
+                    self._record_mistake(ge, g, i, boards[i], played[i], pvs[i], pvs[i + 1],
+                                         loss, before, after, white_mate[i], white_mate[i + 1],
+                                         mover_white)
             else:
                 opp_losses.append(loss)
                 if loss >= BLUNDER: ge.opp_blunders += 1
                 elif loss >= MISTAKE: ge.opp_mistakes += 1
                 elif loss >= INACCURACY: ge.opp_inaccuracies += 1
+
+        for key in motifs.opening_habits([m.san for m in g.moves], user_white):
+            ge.user_causes[key] = ge.user_causes.get(key, 0) + 1
 
         ge.user_moves = len(user_losses)
         ge.user_cpl = round(sum(user_losses) / len(user_losses), 1) if user_losses else 0.0
@@ -381,6 +529,33 @@ class EngineAnalyzer:
                     ge.endgame_entry_eval = ge.user_eval_curve[i + 1]
                 break
         return ge
+
+    @staticmethod
+    def _record_mistake(ge: GameEval, g: ParsedGame, i: int, board: chess.Board,
+                        mv: chess.Move, best_line: List[chess.Move],
+                        reply_line: List[chess.Move], loss: int, before: int, after: int,
+                        mate_b: Optional[int], mate_a: Optional[int], mover_white: bool) -> None:
+        """Diagnose one user mistake and store its cause and position."""
+        sign = 1 if mover_white else -1
+        clock = g.moves[i].clock if i < len(g.moves) else None
+        findings = motifs.diagnose_move(
+            board, mv, best_line, reply_line, loss=loss,
+            before_mover=before * sign, after_mover=after * sign,
+            mate_before=mate_b * sign if mate_b is not None else None,
+            mate_after=mate_a * sign if mate_a is not None else None,
+            clock=clock, base=g.base or None)
+        for f in findings:
+            ge.user_causes[f["key"]] = ge.user_causes.get(f["key"], 0) + 1
+        best = best_line[0] if best_line and best_line[0] in board.legal_moves else None
+        primary = findings[0] if findings else None
+        ge.user_mistakes_list.append({
+            "ply": i + 1, "fen": board.fen(), "played_uci": mv.uci(),
+            "played_san": board.san(mv), "best_uci": best.uci() if best else None,
+            "best_san": board.san(best) if best else None, "loss": loss,
+            "cause": primary["key"] if primary else None,
+            "what": primary["what"] if primary else None,
+            "ask": primary["ask"] if primary else None,
+        })
 
     def analyze(self, games: List[ParsedGame]) -> Dict[str, GameEval]:
         """Return {uuid: GameEval} for up to `max_games` games, using the cache."""
@@ -440,10 +615,12 @@ class EngineAnalyzer:
         return results
 
     # -- single-game deep review ------------------------------------------
-    def review_game(self, g: ParsedGame, depth: int = 14) -> Dict:
+    def review_game(self, g: ParsedGame, depth: int = 14,
+                    focus_cause: Optional[str] = None) -> Dict:
         """Move-by-move review: best move + line, classification, eval, and
         explanations for the key moves (chess.com 'Game Review' style)."""
         user_white = g.user_color == chess.WHITE
+        beginner = bool(g.user_rating) and g.user_rating < BEGINNER_RATING
 
         # Resolve the played moves to Move objects.
         replay = chess.Board()
@@ -488,6 +665,7 @@ class EngineAnalyzer:
         counts = {c: 0 for c in
                   ("Best", "Book", "Excellent", "Good", "Inaccuracy", "Miss", "Mistake", "Blunder")}
         board = chess.Board()
+        user_causes: Dict[str, int] = {}
         for i in range(n):
             side_white = (i % 2 == 0)
             before, after = _clamp(white_eval[i]), _clamp(white_eval[i + 1])
@@ -530,6 +708,7 @@ class EngineAnalyzer:
                 lb.push(mv)
                 best_line_fens.append(lb.fen())
 
+            before_board = board.copy()
             board.push(played)  # board now at position i+1
             # The opponent's refutation: does it walk into mate or lose material?
             if mate_after is not None and mate_after < 0:
@@ -546,8 +725,25 @@ class EngineAnalyzer:
                                 before_mover, after_mover)
             counts[cls] = counts.get(cls, 0) + 1
             is_user = (side_white == user_white)
-            expl = explain_move(cls, loss, before_mover, after_mover, played_san,
-                                best_san, signals)
+            findings = motifs.diagnose_move(
+                before_board, played, pvs[i], pvs[i + 1], loss=loss,
+                before_mover=before_mover, after_mover=after_mover,
+                mate_before=mate_before, mate_after=mate_after,
+                clock=g.moves[i].clock if is_user and i < len(g.moves) else None,
+                base=g.base or None, you=is_user)
+            reply_san = None
+            if pvs[i + 1] and pvs[i + 1][0] in board.legal_moves:
+                reply_san = board.san(pvs[i + 1][0])
+            mover_name = "You" if is_user else ("White" if side_white else "Black")
+            coach = coach_note(cls, before_mover, after_mover, played_san, best_san,
+                               findings, reply_san=reply_san, beginner=beginner,
+                               you=is_user, mover_name=mover_name)
+            if is_user:
+                for f in findings:
+                    user_causes[f["key"]] = user_causes.get(f["key"], 0) + 1
+            expl = coach["text"] if coach else explain_move(
+                cls, loss, before_mover, after_mover, played_san, best_san, signals,
+                beginner=beginner)
             out_moves.append({
                 "ply": i + 1, "move_no": i // 2 + 1, "side": "w" if side_white else "b",
                 "san": played_san, "uci": played.uci(), "fen": board.fen(),
@@ -555,6 +751,7 @@ class EngineAnalyzer:
                 "best_san": best_san, "best_uci": bm.uci() if bm else None,
                 "best_line": best_line, "best_line_uci": best_line_uci,
                 "best_line_fens": best_line_fens, "explanation": expl,
+                "coach": coach,
             })
 
         user_counts = {c: 0 for c in counts}
@@ -570,9 +767,11 @@ class EngineAnalyzer:
             "user_color": "white" if user_white else "black", "result": g.user_result,
             "initial_eval": _clamp(white_eval[0]) if white_eval else 0,
             "moves": out_moves, "summary": user_counts, "acpl": acpl, "depth": depth,
+            "beginner": beginner, "user_causes": user_causes,
+            "key_moments": select_key_moments(out_moves, focus_cause),
         }
 
-    def grade_move(self, fen: str, uci: str, depth: int = 14) -> Dict:
+    def grade_move(self, fen: str, uci: str, depth: int = 14, beginner: bool = False) -> Dict:
         """Grade a single candidate move in a position (the practice trainer).
 
         Evaluates the position, the engine's best move, and the move the player
@@ -615,6 +814,8 @@ class EngineAnalyzer:
                 "best_wins_material": _line_material_swing(board, pv[:6]),
             }
             played_san = board.san(move)
+            mate_before = info["score"].white().mate()
+            before_board = board.copy()
             board.push(move)
             info2 = engine.analyse(board, self._chess_engine.Limit(depth=depth))
             after = info2["score"].white().score(mate_score=CLAMP) or 0
@@ -638,8 +839,19 @@ class EngineAnalyzer:
             signals["opp_wins"] = (cap[0], cap[1], float(opp_swing))
 
         cls = classify_move(loss, is_best, 99, False, before_mover, after_mover)
-        comment = explain_move(cls, loss, before_mover, after_mover, played_san,
-                               best_san, signals)
+        mate_b_mover = (mate_before if mover_white else -mate_before) \
+            if mate_before is not None else None
+        findings = motifs.diagnose_move(
+            before_board, move, pv[:6], opp_pv, loss=loss,
+            before_mover=before_mover, after_mover=after_mover,
+            mate_before=mate_b_mover, mate_after=mate_mover)
+        reply_san = before_board.copy(stack=False)
+        reply_san.push(move)
+        reply_san = reply_san.san(opp_pv[0]) if opp_pv and opp_pv[0] in reply_san.legal_moves else None
+        coach = coach_note(cls, before_mover, after_mover, played_san, best_san, findings,
+                           reply_san=reply_san, beginner=beginner)
+        comment = coach["text"] if coach else explain_move(
+            cls, loss, before_mover, after_mover, played_san, best_san, signals)
         if not comment:
             comment = {
                 "Best": f"{played_san} is the engine's top choice — excellent.",
@@ -653,5 +865,5 @@ class EngineAnalyzer:
             "played_san": played_san, "played_uci": move.uci(),
             "best_san": best_san, "best_uci": best_uci, "best_line": best_line,
             "eval_before": before_mover, "eval_after": after_mover,
-            "comment": comment, "depth": depth,
+            "comment": comment, "coach": coach, "depth": depth,
         }

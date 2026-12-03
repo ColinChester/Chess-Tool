@@ -2,8 +2,9 @@
 and the configurable chess.com contact.
 
 Run:  pip install pytest httpx && pytest
-The Deep-job tests need Stockfish (set STOCKFISH_PATH or put it on PATH) and
-are skipped without it. No network access is needed: chess.com is faked.
+The Deep-job test needs Stockfish (set STOCKFISH_PATH or put it on PATH) and
+is skipped without it, as in CI. It undoes conftest's engine-off fixture. No
+network access is needed: chess.com is faked.
 """
 from __future__ import annotations
 
@@ -19,6 +20,9 @@ from chessstats import chesscom, engine
 from chessstats.cache import BoundedTTLCache
 
 USER = "tester"
+
+# The real factory, captured before conftest's autouse fixture stubs it out.
+_REAL_ENGINE_CREATE = engine.EngineAnalyzer.__dict__["create"]
 
 
 def _random_game(seed: int, plies: int = 24) -> dict:
@@ -155,6 +159,7 @@ needs_stockfish = pytest.mark.skipif(engine.stockfish_path() is None,
 @needs_stockfish
 def test_deep_report_runs_in_background(api, monkeypatch):
     client, _ = api
+    monkeypatch.setattr(engine.EngineAnalyzer, "create", _REAL_ENGINE_CREATE)
     monkeypatch.setattr(app_module, "ENGINE_DEPTH", 6)
     params = {"username": USER, "limit": 5, "engine": "true"}
 

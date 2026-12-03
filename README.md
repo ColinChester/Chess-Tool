@@ -102,6 +102,9 @@ brew install stockfish        # or set STOCKFISH_PATH
 ```
 
 Then tick **“Deep (Stockfish)”** in the UI (or pass `engine=true` to the API).
+If some games still need the engine, the deep pass runs **in the background**:
+the quick statistical report appears right away with a progress badge, and the
+page polls `/api/deep-job?job=…` and swaps in the deep report when it's done.
 The engine evaluates every position to compute real centipawn loss, move-15
 scores, advantage/disadvantage buckets, and endgame evals — powering the
 tactics / advantage / resourcefulness / endgame panels and scores. The first
@@ -137,6 +140,26 @@ This image runs on any host that builds from a Dockerfile (e.g. Hugging Face
 Spaces, Render, Fly.io). The on-disk engine cache (`.cache/`) is ephemeral on
 such hosts and is simply recomputed after a restart. If Stockfish ever isn't
 present, the app still runs and disables the deep-analysis endpoints.
+
+### Configuration for public hosting
+
+| Variable | Default | What it does |
+|---|---|---|
+| `CHESSCOM_CONTACT` | *(unset)* | Email or URL put in the User-Agent sent to chess.com, which asks API users to identify themselves. **Set this before hosting publicly.** |
+| `REPORT_CACHE_MAX` | `100` | Most finished reports kept in memory (least recently used dropped first; 10 min TTL). |
+| `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
+| `DEEP_JOB_WORKERS` | `1` | Deep (Stockfish) report jobs that may run at once; extra jobs queue. |
+
+```bash
+docker run -p 8000:8000 -e CHESSCOM_CONTACT=you@example.org chess-stats
+```
+
+## Tests
+
+```bash
+pip install pytest httpx
+pytest                     # Deep-job tests need Stockfish; they skip without it
+```
 
 ## API
 

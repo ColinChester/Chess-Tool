@@ -203,6 +203,8 @@ h3 { margin: 0 0 12px; font-size: 15px; }
   color: var(--muted); background: var(--panel); border: 1px solid var(--line);
   border-radius: 20px; padding: 7px 14px; }
 .warmbadge b { color: var(--accent); }
+.deepbadge { margin: 0 auto 12px; }
+.deepbadge.err { color: var(--bad); }
 
 /* recent games list */
 .gamerow { display: grid; grid-template-columns: 22px 1fr auto auto; gap: 12px; align-items: center;

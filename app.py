@@ -6,6 +6,7 @@ Open: http://127.0.0.1:8000
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import threading
 import time
@@ -18,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from chessstats import __version__
+from chessstats import profile as player_profile
 from chessstats.analysis import analyze
 from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError
@@ -35,6 +37,7 @@ ENGINE_DEPTH = 12
 REVIEW_DEPTH = 14
 
 app = FastAPI(title="Chess Stats", version=__version__)
+log = logging.getLogger("chessstats.app")
 client = ChessComClient()
 
 
@@ -186,6 +189,7 @@ def _build_report(ctx: dict, evals: dict, now: float) -> dict:
     result["tips"] = enrich_tips(result["tips"], result["skills"],
                                  result["overall"], result["details"])
     result["games"] = _games_list(parsed)
+    result["focus_habit"] = _update_profile(username, parsed, evals)
     result["player"] = {
         "username": profile.get("username", username),
         "name": profile.get("name"),
@@ -204,6 +208,20 @@ def _build_report(ctx: dict, evals: dict, now: float) -> dict:
         "generated_at": int(now),
     }
     return result
+
+
+def _update_profile(username: str, parsed: List[ParsedGame], evals: dict) -> Optional[dict]:
+    """Record this report's engine findings in the player's profile and return
+    their current focus habit. None without engine data or with profiles off;
+    a profile problem is logged and never breaks the report."""
+    if not evals or not player_profile.enabled():
+        return None
+    try:
+        player_profile.record_games(username, parsed, evals)
+        return player_profile.focus_habit(username)
+    except Exception:
+        log.exception("Could not update the player profile for %s", username)
+        return None
 
 
 def _start_deep_job(cache_key: str, analyzer: EngineAnalyzer, ctx: dict) -> dict:

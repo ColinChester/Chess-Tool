@@ -268,6 +268,27 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
   transition: background .15s; }
 .clickabletip:hover { background: var(--panel2); }
 .clickabletip:hover .hintsm { color: var(--accent); }
+/* This week's focus: one habit, its if-then plan, and the player's own trend. */
+.focuscard { margin: 2px 0 10px; padding: 14px 16px; border-radius: 12px;
+  border: 1px solid rgba(69,208,138,.3);
+  background: radial-gradient(420px 140px at 0% 0%, rgba(69,208,138,.12), transparent 70%), var(--panel2); }
+.fhead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.feyebrow { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--accent); }
+.fpill { margin-left: auto; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+  padding: 2px 9px; border-radius: 999px; background: var(--panel3); color: var(--text2); }
+.fpill.new { background: var(--accent2-soft); color: var(--accent2); }
+.fpill.improving, .fpill.graduated { background: var(--good-soft); color: var(--good); }
+.fpill.worse { background: var(--warn-soft); color: var(--warn); }
+.flabel { font-family: var(--font-display); font-size: 17px; font-weight: 600; margin-bottom: 4px; }
+.fplan { color: var(--text2); font-size: 13.5px; line-height: 1.55; }
+.fstats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.fstats > div { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; }
+.fval { display: block; font-family: var(--font-display); font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fval.muted { font-size: 13px; font-weight: 500; color: var(--muted); padding: 4px 0; }
+.fcap { display: block; font-size: 11.5px; color: var(--muted); }
+.fwins { margin: 12px 0 0; padding: 0; list-style: none; }
+.fwins li { position: relative; padding-left: 18px; margin: 4px 0; font-size: 12.5px; color: var(--text2); line-height: 1.5; }
+.fwins li::before { content: "\2713"; position: absolute; left: 0; color: var(--good); font-weight: 700; }
 .tiphead { display: flex; flex-direction: column; gap: 10px; }
 .tippri { align-self: flex-start; font-size: 10.5px; font-weight: 700; text-transform: uppercase;
   letter-spacing: .1em; padding: 4px 11px; border-radius: 999px; }

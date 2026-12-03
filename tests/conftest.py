@@ -19,6 +19,14 @@ def no_engine(monkeypatch):
     monkeypatch.setattr(EngineAnalyzer, "create", classmethod(lambda cls, *a, **k: None))
 
 
+@pytest.fixture(autouse=True)
+def profile_db(monkeypatch, tmp_path):
+    """Keep the player-profile store out of the repo: each test gets its own."""
+    path = tmp_path / "profiles.sqlite3"
+    monkeypatch.setenv("PROFILE_DB", str(path))
+    return path
+
+
 SCHOLARS_MATE_PGN = """[Event "Live Chess"]
 [Site "Chess.com"]
 [White "alice"]

@@ -172,6 +172,7 @@ function render(d) {
   renderRadar(d.skills);
   renderRating(d.overall.rating_series);
   renderOpenings(d.skills.find((s) => s.key === "openings"));
+  renderFocus(d.focus_habit);
   renderTips(d.tips);
   renderGames(d.games || []);
   startStatusPolling();
@@ -290,6 +291,40 @@ function renderTips(tips) {
     </div>`).join("");
   document.querySelectorAll("#tips .clickabletip").forEach((el) =>
     el.onclick = () => openTip(+el.dataset.i));
+}
+
+// "This week's focus": one habit at a time, measured against the player's own
+// starting rate (from /api/report's focus_habit; absent without engine data).
+const FOCUS_STATUS = {
+  new: ["Just started", "new"], improving: ["Improving", "improving"],
+  steady: ["Holding steady", "steady"], worse: ["Needs attention", "worse"],
+  graduated: ["Graduated", "graduated"],
+};
+function fmtRate(r) { return r === null || r === undefined ? "—" : (+r).toFixed(2).replace(/\.?0+$/, "") || "0"; }
+
+function renderFocus(f) {
+  const box = $("focusHabit");
+  if (!f) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  const [pill, cls] = FOCUS_STATUS[f.status] || [f.status, "steady"];
+  const games = f.games_since_start;
+  const current = f.current_per_game === null
+    ? `<span class="fval muted">after ${Math.max(0, 3 - games)} more game${3 - games === 1 ? "" : "s"}</span>`
+    : `<span class="fval">${fmtRate(f.current_per_game)}</span>`;
+  const wins = (f.recent_wins || []).map((w) => `<li>${w}</li>`).join("");
+  box.innerHTML = `<div class="focuscard">
+      <div class="fhead">
+        <span class="feyebrow">This week's focus</span>
+        <span class="fpill ${cls}">${pill}</span>
+      </div>
+      <div class="flabel">${f.label}</div>
+      <div class="fplan">${f.if_then}</div>
+      <div class="fstats">
+        <div><span class="fval">${fmtRate(f.baseline_per_game)}</span><span class="fcap">per game when you started</span></div>
+        <div>${current}<span class="fcap">per game since${games ? ` (${games} game${games === 1 ? "" : "s"})` : ""}</span></div>
+      </div>
+      ${wins ? `<ul class="fwins">${wins}</ul>` : ""}
+    </div>`;
+  box.classList.remove("hidden");
 }
 
 /* ---- charts ---- */

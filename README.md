@@ -31,6 +31,22 @@ tip to open a detailed coaching view with two parts:
 - **Concrete steps to improve** — specific, actionable advice with drills, habits,
   and a trackable target (e.g. "cut blunders/game from 4.1 to ~2.0").
 
+### This week's focus — one habit at a time
+
+With **Deep** analysis on, every report records which named mistakes (hung a
+piece, ignored a threat, allowed a fork, ...) happened in each of your games,
+in a small per-player profile. From that history the tips card leads with
+**This week's focus**: a single habit to build, chosen from a ladder that puts
+beginner basics first (don't hang pieces, see the opponent's threats) — the
+first cause you make at least once every four games over your last 20, or
+your most common one. You get an if-then plan to practise ("When I'm about to
+move, I'll ask: can this piece be taken, and is it defended?"), the rate you
+started at, the rate since, and a status (*new*, *improving*, *steady*,
+*worse*). After 10+ games at 40% or less of your starting rate the habit
+**graduates** and the next one takes over. Progress notes only ever compare
+you with your own past, never with other players. See
+[`chessstats/profile.py`](chessstats/profile.py).
+
 ### Drill-down detail panels
 
 Click any skill card (or the Record card) to open an in-depth breakdown — modeled
@@ -153,6 +169,14 @@ Spaces, Render, Fly.io). The on-disk engine cache (`.cache/`) is ephemeral on
 such hosts and is simply recomputed after a restart. If Stockfish ever isn't
 present, the app still runs and disables the deep-analysis endpoints.
 
+The player profiles (focus habit history) live in `.cache/profiles.sqlite3`
+too, and those can't be recomputed, so mount a volume over `.cache` to keep
+them across restarts and rebuilds:
+
+```bash
+docker run -p 8000:8000 -v chess-stats-cache:/app/.cache chess-stats
+```
+
 ### Configuration for public hosting
 
 | Variable | Default | What it does |
@@ -161,6 +185,7 @@ present, the app still runs and disables the deep-analysis endpoints.
 | `REPORT_CACHE_MAX` | `100` | Most finished reports kept in memory (least recently used dropped first; 10 min TTL). |
 | `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
 | `DEEP_JOB_WORKERS` | `1` | Deep (Stockfish) report jobs that may run at once; extra jobs queue. |
+| `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history). `off` disables profiles: nothing is stored. |
 
 ```bash
 docker run -p 8000:8000 -e CHESSCOM_CONTACT=you@example.org chess-stats
@@ -176,7 +201,10 @@ pytest                     # Deep-job tests need Stockfish; they skip without it
 ## API
 
 - `GET /api/report?username=NAME&limit=60&time_class=blitz,rapid&engine=false`
-  → `overall_skill`, `skills[]`, `overall`, `details`, `games[]`, `tips[]`, `player`.
+  → `overall_skill`, `skills[]`, `overall`, `details`, `games[]`, `tips[]`, `player`,
+  and `focus_habit` (`{key, label, kind, if_then, baseline_per_game,
+  current_per_game, games_since_start, status, recent_wins[]}`, or `null` without
+  engine data).
   Also kicks off background engine pre-warming for the user.
 - `GET /api/engine-status?username=NAME`
   → `{available, total, cached, warming}` — how many recent games are engine-cached.
@@ -204,8 +232,10 @@ chessstats/
   details.py            per-skill drill-down panels + endgame analysis
   engine.py             Stockfish: per-game eval, caching, and game review
   practice.py           curated fundamentals guide + drill positions
+  profile.py            player profile (SQLite): per-game mistake history + weekly focus habit
 static/                 dashboard (HTML/CSS/JS, Chart.js) — Analysis / Practice / Board tabs
 .cache/engine/          per-game engine results (auto-created)
+.cache/profiles.sqlite3 player profiles (auto-created; PROFILE_DB)
 ```
 
 ## Notes & honesty

@@ -73,6 +73,22 @@ $("search").addEventListener("submit", (e) => {
 let CURRENT_USER = "";
 let LAST_REPORT = null;
 
+/* Waiting messages for slow requests. Each step is [seconds, text]: after that
+   many seconds, setText(text) is called. Returns a function that cancels the
+   rest. Used so a long wait says what it's waiting on instead of just spinning. */
+function slowNotice(setText, steps) {
+  const timers = steps.map(([sec, text]) => setTimeout(() => setText(text), sec * 1000));
+  return () => timers.forEach(clearTimeout);
+}
+
+// A fetch that never reached the server (it's stopped, or the network dropped)
+// rejects with a TypeError whose message is browser-specific; say it plainly.
+function networkMessage(err) {
+  return err instanceof TypeError
+    ? "Couldn't reach the Chess Stats server. Is app.py still running?"
+    : err.message;
+}
+
 async function runReport() {
   const username = $("username").value.trim().replace(/^@/, "");
   if (!username) return;
@@ -88,6 +104,12 @@ async function runReport() {
   const runId = ++REPORT_RUN;
   show("loading");
   $("loadtext").textContent = "Fetching and analyzing games…";
+  const cancelNotice = slowNotice((t) => { if (runId === REPORT_RUN) $("loadtext").textContent = t; }, [
+    [20, "Still waiting on chess.com. Its game archives are loading slowly right now, "
+       + "so this can take a minute or two."],
+    [75, "chess.com is very slow right now. If it doesn't answer, the app retries once "
+       + "before giving up."],
+  ]);
 
   try {
     const res = await fetch("/api/report?" + params.toString());
@@ -105,8 +127,10 @@ async function runReport() {
     if (deep && deep.status !== "done") startDeepPolling(deep, runId);
   } catch (err) {
     if (runId !== REPORT_RUN) return;
-    $("error").textContent = "⚠ " + err.message;
+    $("error").textContent = "⚠ " + networkMessage(err);
     show("error");
+  } finally {
+    cancelNotice();
   }
 }
 
@@ -942,9 +966,17 @@ $("reviewClose").onclick = closeReview;
 async function openReview(uuid) {
   $("review").classList.remove("hidden");
   $("reviewtitle").textContent = "Analyzing game with Stockfish…";
-  $("movelist").innerHTML = `<div class="loading" style="padding:30px"><div class="spinner"></div>Reviewing every move…</div>`;
+  $("movelist").innerHTML = `<div class="loading" style="padding:30px"><div class="spinner"></div><span class="loadmsg">Reviewing every move…</span></div>`;
   $("moveinfo").innerHTML = ""; $("summarybar").innerHTML = ""; $("board").innerHTML = "";
   $("keymoments").innerHTML = ""; RETRY = null;
+  const cancelNotice = slowNotice((t) => {
+    const el = $("movelist").querySelector(".loadmsg");
+    if (el) el.textContent = t;
+  }, [
+    [20, "Still reviewing. Stockfish takes longer on long games, or while it's analyzing "
+       + "your other games in the background."],
+    [60, "Still working. If this game isn't cached yet, the app may also be waiting on chess.com."],
+  ]);
   try {
     const focus = (LAST_REPORT && LAST_REPORT.focus_habit && LAST_REPORT.focus_habit.key) || "";
     const r = await fetch(`/api/review?username=${encodeURIComponent(CURRENT_USER)}&uuid=${encodeURIComponent(uuid)}`
@@ -965,7 +997,9 @@ async function openReview(uuid) {
     else gotoPly(0);
   } catch (e) {
     $("reviewtitle").textContent = "Review failed";
-    $("movelist").innerHTML = `<div class="errorbox">⚠ ${e.message}</div>`;
+    $("movelist").innerHTML = `<div class="errorbox">⚠ ${networkMessage(e)}</div>`;
+  } finally {
+    cancelNotice();
   }
 }
 

@@ -39,8 +39,20 @@ class ChessComError(Exception):
     """Raised when the chess.com API returns an error or a user is not found."""
 
 
+class ChessComSlow(Exception):
+    """Raised when chess.com doesn't answer in time, even after a retry."""
+
+
+# chess.com usually answers in well under a second, but its game archives can
+# take 20-60s when the site is under load. Wait a full minute for a response
+# (connecting should still be quick), and retry once before giving up.
+CONNECT_TIMEOUT = 10.0
+READ_TIMEOUT = 60.0
+RETRY_PAUSE = 2.0
+
+
 class ChessComClient:
-    def __init__(self, timeout: float = 20.0):
+    def __init__(self, timeout: Any = (CONNECT_TIMEOUT, READ_TIMEOUT)):
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": user_agent(),
@@ -50,15 +62,31 @@ class ChessComClient:
 
     # -- low level ---------------------------------------------------------
     def _get(self, url: str) -> Dict[str, Any]:
-        resp = self.session.get(url, timeout=self.timeout)
+        resp = self._send(url)
         if resp.status_code == 404:
             raise ChessComError(f"Not found: {url}")
-        if resp.status_code == 429:
-            # Be polite: brief backoff then a single retry.
-            time.sleep(1.5)
-            resp = self.session.get(url, timeout=self.timeout)
         resp.raise_for_status()
         return resp.json()
+
+    def _send(self, url: str) -> requests.Response:
+        """GET with one retry on a timeout, a dropped connection, rate limiting
+        (429) or a chess.com server error (5xx, incl. Cloudflare's 52x)."""
+        for attempt in (1, 2):
+            try:
+                resp = self.session.get(url, timeout=self.timeout)
+            except (requests.Timeout, requests.ConnectionError) as e:
+                if attempt == 2:
+                    raise ChessComSlow(
+                        "chess.com is responding very slowly right now and didn't "
+                        "answer in time, even after a retry. Try again in a minute."
+                    ) from e
+                log.warning("chess.com request failed (%s); retrying: %s", e, url)
+            else:
+                if attempt == 2 or not (resp.status_code == 429 or resp.status_code >= 500):
+                    return resp
+                log.warning("chess.com returned %s; retrying: %s", resp.status_code, url)
+            time.sleep(RETRY_PAUSE)
+        raise AssertionError("unreachable")
 
     # -- public endpoints --------------------------------------------------
     def profile(self, username: str) -> Dict[str, Any]:

@@ -95,3 +95,30 @@ def test_move_errors(client, params, status, detail):
 
 def test_move_requires_params(client):
     assert client.get("/api/board/move", params={"fen": START}).status_code == 422
+
+
+def test_legal_moves_start_position(client):
+    r = client.get("/api/board/legal", params={"fen": START})
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["moves"]) == 20
+    assert "e2e4" in body["moves"] and "g1f3" in body["moves"]
+    assert body["check"] is None
+
+
+def test_legal_moves_report_check_and_collapse_promotions(client):
+    # White king on e1 is in check from the rook on e8; the b7 pawn can promote.
+    fen = "4r2k/1P6/8/8/8/8/8/4K3 w - - 0 1"
+    body = client.get("/api/board/legal", params={"fen": fen}).json()
+    assert body["check"] == "e1"
+    assert "b7b8" not in body["moves"]          # promoting doesn't answer the check
+    assert all(len(m) == 4 for m in body["moves"])
+    fen2 = "7k/1P6/8/8/8/8/8/4K3 w - - 0 1"
+    moves = client.get("/api/board/legal", params={"fen": fen2}).json()["moves"]
+    assert moves.count("b7b8") == 1
+
+
+def test_legal_moves_bad_input(client):
+    assert client.get("/api/board/legal", params={"fen": "garbage garbage"}).status_code == 422
+    body = client.get("/api/board/legal", params={"fen": "8/8/8/8/8/8/8/4K3 w - - 0 1"}).json()
+    assert body == {"moves": [], "check": None}

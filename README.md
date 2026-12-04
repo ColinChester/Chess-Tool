@@ -264,3 +264,5 @@ static/                 dashboard (HTML/CSS/JS, Chart.js) — Analysis / Practic
   you against peers; that data isn't public). They're calibrated so ~50 ≈ average.
 - Accuracy-based skills only use games chess.com has analyzed (most rated live games).
 - The tool is read-only and never logs in or modifies your account.
+- Board pieces are the "cburnett" set by Colin M.L. Burnett (Wikimedia Commons,
+  used under its BSD licence option), inlined as SVG in `static/style.css`.

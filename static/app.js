@@ -722,11 +722,217 @@ function startStatusPolling() {
   statusTimer = setInterval(poll, 4000);
 }
 
+/* ===================== shared board ===================== */
+// Every board (review, drills, mistake deck, sandbox) is drawn by drawBoard():
+// SVG pieces (CSS data URIs, no extra requests), rank/file labels, last-move,
+// selection, legal-move and check highlights, and pointer dragging. The board
+// size is one setting shared by all boards and remembered in localStorage.
+
+// FEN letter -> piece class, e.g. "N" -> "wN", "q" -> "bQ".
+const pieceClass = (ch) => (ch === ch.toUpperCase() ? "w" : "b") + ch.toUpperCase();
+
+const BOARD_SIZE_KEY = "chessstats.boardSize";
+const BOARD_MIN = 280, BOARD_MAX = 760, BOARD_STEP = 40, BOARD_DEFAULT = 440;
+// Extra flip the player asked for, per board, on top of its default orientation.
+const BOARD_FLIP = { board: false, pboard: false, dboard: false, sboard: false };
+const BOARD_REDRAW = {};   // board id -> function that redraws it (for the flip button)
+
+function boardSize() {
+  try {
+    const v = parseInt(localStorage.getItem(BOARD_SIZE_KEY), 10);
+    if (v >= BOARD_MIN && v <= BOARD_MAX) return v;
+  } catch (_) { /* storage blocked: fall back to the default */ }
+  return BOARD_DEFAULT;
+}
+
+function setBoardSize(px) {
+  px = Math.max(BOARD_MIN, Math.min(BOARD_MAX, Math.round(px)));
+  document.documentElement.style.setProperty("--board-size", px + "px");
+  try { localStorage.setItem(BOARD_SIZE_KEY, String(px)); } catch (_) { /* fine */ }
+  document.querySelectorAll(".boardtools input[type=range]").forEach((r) => { r.value = px; });
+}
+
+// Toolbar under each board: flip, and a size slider with − / + buttons.
+function initBoardTools() {
+  document.querySelectorAll(".boardtools").forEach((bar) => {
+    const id = bar.dataset.board;
+    bar.innerHTML = `
+      <button class="bt-flip" title="Flip board">⇅ <span>Flip</span></button>
+      <div class="bsize" title="Board size">
+        <button class="bt-small" aria-label="Smaller board">−</button>
+        <input type="range" min="${BOARD_MIN}" max="${BOARD_MAX}" step="10" aria-label="Board size">
+        <button class="bt-big" aria-label="Bigger board">+</button>
+      </div>`;
+    bar.querySelector(".bt-flip").onclick = () => {
+      BOARD_FLIP[id] = !BOARD_FLIP[id];
+      if (BOARD_REDRAW[id]) BOARD_REDRAW[id]();
+    };
+    const range = bar.querySelector("input");
+    range.oninput = () => setBoardSize(+range.value);
+    bar.querySelector(".bt-small").onclick = () => setBoardSize(boardSize() - BOARD_STEP);
+    bar.querySelector(".bt-big").onclick = () => setBoardSize(boardSize() + BOARD_STEP);
+  });
+  setBoardSize(boardSize());
+}
+
+// Draw `map` ({square: FEN letter}) into `el`.
+// o: flip, sel (square), last ({from,to}), onSquare(sq), onDrop(from,to),
+//    canDrag(sq), fen (enables legal-move hints and the check marker).
+function drawBoard(el, map, o = {}) {
+  const flip = !!o.flip;
+  const last = o.last || {};
+  let html = "";
+  for (let dr = 0; dr < 8; dr++) {
+    for (let dc = 0; dc < 8; dc++) {
+      const file = flip ? 7 - dc : dc;
+      const rank = flip ? dr + 1 : 8 - dr;
+      const name = "abcdefgh"[file] + rank;
+      const ch = map[name];
+      const dark = (file + rank) % 2 === 1;   // a1 is dark
+      let cls = `sq ${dark ? "dark" : "light"}`;
+      if (name === last.from || name === last.to) cls += " lm";
+      if (name === o.sel) cls += " psel";
+      if (ch) cls += " occ";
+      let inner = "";
+      if (dc === 0) inner += `<span class="co rk">${rank}</span>`;
+      if (dr === 7) inner += `<span class="co fl">${"abcdefgh"[file]}</span>`;
+      if (ch) inner += `<span class="pc ${pieceClass(ch)}"></span>`;
+      html += `<div class="${cls}" data-sq="${name}">${inner}</div>`;
+    }
+  }
+  el.innerHTML = html;
+  el.classList.toggle("interactive", !!o.onSquare);
+  el._board = { onSquare: o.onSquare, onDrop: o.onDrop, canDrag: o.canDrag, sel: o.sel,
+    fen: o.fen || null };
+  if (!el._wired) wireBoard(el);
+  if (o.fen) {
+    legalFor(o.fen).then((info) => {
+      if (!info || el._board.fen !== o.fen) return;
+      if (info.check) {
+        const k = el.querySelector(`.sq[data-sq="${info.check}"]`);
+        if (k) k.classList.add("chk");
+      }
+      if (o.sel && o.onSquare) markTargets(el, info, o.sel);
+    });
+  }
+}
+
+// ---- legal moves (server-side python-chess; cached per position) ----
+const LEGAL_CACHE = new Map();
+function legalFor(fen) {
+  if (!fen) return Promise.resolve(null);
+  if (!LEGAL_CACHE.has(fen)) {
+    if (LEGAL_CACHE.size > 200) LEGAL_CACHE.clear();
+    const p = fetch("/api/board/legal?fen=" + encodeURIComponent(fen))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { p.value = d; return d; })
+      .catch(() => { LEGAL_CACHE.delete(fen); return null; });
+    LEGAL_CACHE.set(fen, p);
+  }
+  return LEGAL_CACHE.get(fen);
+}
+// The cached answer, if it has arrived: {moves, check} or undefined.
+const legalNow = (fen) => { const p = fen && LEGAL_CACHE.get(fen); return p && p.value; };
+
+// False only when the move is known to be illegal (unknown positions pass, and
+// the server still checks every move).
+function moveAllowed(fen, uci) {
+  const info = legalNow(fen);
+  return !info || !info.moves.length || info.moves.includes(uci.slice(0, 4));
+}
+
+function markTargets(el, info, from) {
+  el.querySelectorAll(".sq.tgt").forEach((s) => s.classList.remove("tgt"));
+  for (const m of info.moves) {
+    if (m.slice(0, 2) !== from) continue;
+    const s = el.querySelector(`.sq[data-sq="${m.slice(2, 4)}"]`);
+    if (s) s.classList.add("tgt");
+  }
+}
+
+// Clicks and pointer drags. A drag that ends on another square calls onDrop,
+// or by default plays it as two clicks (pick up, then put down).
+function wireBoard(el) {
+  el._wired = true;
+  let drag = null, suppressClick = false;
+  el.addEventListener("click", (e) => {
+    if (suppressClick) { suppressClick = false; return; }
+    const sq = e.target.closest(".sq");
+    if (sq && el._board.onSquare) el._board.onSquare(sq.dataset.sq);
+  });
+  el.addEventListener("pointerdown", (e) => {
+    const b = el._board;
+    const pc = e.target.closest(".pc");
+    if (!pc || !b.onSquare || e.button !== 0) return;
+    const from = pc.parentElement.dataset.sq;
+    if (b.canDrag && !b.canDrag(from)) return;
+    e.preventDefault();   // no text selection or native image drag
+    drag = { from, pc, x: e.clientX, y: e.clientY, ghost: null, id: e.pointerId };
+  });
+  window.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+      const r = drag.pc.getBoundingClientRect();
+      const g = drag.pc.cloneNode();
+      g.classList.add("ghost");
+      g.style.width = r.width + "px"; g.style.height = r.height + "px";
+      document.body.appendChild(g);
+      drag.ghost = g; drag.w = r.width;
+      drag.pc.classList.add("lifted");
+      const info = legalNow(el._board.fen);   // show where it can go while in the air
+      if (info) markTargets(el, info, drag.from);
+    }
+    drag.ghost.style.transform =
+      `translate(${e.clientX - drag.w / 2}px, ${e.clientY - drag.w / 2}px)`;
+    el.querySelectorAll(".sq.hover").forEach((s) => s.classList.remove("hover"));
+    const sq = squareAt(el, e);
+    if (sq) sq.classList.add("hover");
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null;
+    if (!d.ghost) return;               // a plain click: the click handler takes it
+    d.ghost.remove();
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 0);
+    const sq = e.type === "pointerup" ? squareAt(el, e) : null;
+    const to = sq ? sq.dataset.sq : null;
+    const b = el._board;
+    if (!to || to === d.from) {          // dropped off the board or back home
+      d.pc.classList.remove("lifted");
+      el.querySelectorAll(".sq.hover, .sq.tgt").forEach((s) => s.classList.remove("hover", "tgt"));
+      if (b.sel && b.fen) { const info = legalNow(b.fen); if (info) markTargets(el, info, b.sel); }
+      return;
+    }
+    if (b.onDrop) b.onDrop(d.from, to);
+    else {
+      if (b.sel !== d.from) b.onSquare(d.from);
+      el._board.onSquare(to);
+    }
+    // Still on the old drawing (the move was refused, or awaits the server)?
+    if (d.pc.isConnected) {
+      d.pc.classList.remove("lifted");
+      el.querySelectorAll(".sq.hover").forEach((s) => s.classList.remove("hover"));
+    }
+  };
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+}
+
+function squareAt(el, e) {
+  const over = document.elementFromPoint(e.clientX, e.clientY);
+  const sq = over && over.closest ? over.closest(".sq") : null;
+  return sq && el.contains(sq) ? sq : null;
+}
+
+// UCI for from->to, auto-queening a pawn that reaches the last rank.
+function withPromotion(map, from, to) {
+  const p = map[from];
+  return from + to + (p && p.toLowerCase() === "p" && (to[1] === "8" || to[1] === "1") ? "q" : "");
+}
+
 /* ===================== game review overlay ===================== */
-// Solid glyphs for both sides (CSS colors them); U+FE0E keeps the pawn from
-// turning into an emoji on iOS/Android.
-const PIECES = Object.fromEntries(Object.entries({ k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" })
-  .flatMap(([k, g]) => [[k, g + "\uFE0E"], [k.toUpperCase(), g + "\uFE0E"]]));
 let REVIEW = null;   // {moves, ...}
 let REVIEW_PLY = 0;  // 0 == initial position
 
@@ -746,6 +952,9 @@ async function openReview(uuid) {
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Review failed");
     REVIEW = d; REVIEW_PLY = 0;
+    const mine = (d.moves || []).find((m) => m.is_user);
+    REVIEW_BLACK = mine ? mine.side === "b"
+      : ((d.black && d.black.username) || "").toLowerCase() === (CURRENT_USER || "").toLowerCase();
     const w = d.white.username || "White", b = d.black.username || "Black";
     $("reviewtitle").innerHTML = `${w} vs ${b} · <span style="color:var(--muted)">${d.opening_name} · depth ${d.depth} · your ACPL ${d.acpl}</span>`;
     renderSummary(d.summary);
@@ -781,29 +990,31 @@ function renderMoveList(moves) {
     el.onclick = () => gotoPly(+el.dataset.ply));
 }
 
+// The review board puts the player's own colour at the bottom; the Flip
+// button turns it around. The eval bar follows the orientation.
+let REVIEW_BLACK = false;
+const reviewFlip = () => REVIEW_BLACK !== BOARD_FLIP.board;
+let REVIEW_VIEW = null;   // what the review board shows now: {fen, hl, arrows}
+
 function fenToBoard(fen, hl) {
-  const rows = fen.split(" ")[0].split("/");
-  let html = "";
-  for (let r = 0; r < 8; r++) {
-    let file = 0;
-    for (const ch of rows[r]) {
-      if (/\d/.test(ch)) {
-        for (let k = 0; k < +ch; k++) { html += sq(r, file, ""); file++; }
-      } else {
-        const color = ch === ch.toUpperCase() ? "white" : "black";
-        html += sq(r, file, `<span class="pc ${color}">${PIECES[ch]}</span>`, hl, r, file);
-        file++;
-      }
-    }
-  }
-  function sq(r, f, inner, hlset, rr, ff) {
-    const dark = (r + f) % 2 === 1;
-    const sqName = "abcdefgh"[f] + (8 - r);
-    const isHl = hl && (hl.from === sqName || hl.to === sqName);
-    return `<div class="sq ${dark ? "dark" : "light"}${isHl ? " hl" : ""}" data-sq="${sqName}">${inner}</div>`;
-  }
-  $("board").innerHTML = html;
+  REVIEW_VIEW = { fen, hl, arrows: [] };
+  const retry = RETRY && !RETRY.done;
+  drawBoard($("board"), fenPieces(fen), {
+    flip: reviewFlip(), last: hl, fen,
+    sel: retry ? RETRY.sel : null,
+    onSquare: retry ? retrySquareClick : null,
+    canDrag: retry ? retryOwn : null,
+  });
+  $("evalbar").classList.toggle("flipped", reviewFlip());
 }
+
+function redrawReview() {
+  if (!REVIEW_VIEW) return;
+  const { fen, hl, arrows } = REVIEW_VIEW;
+  fenToBoard(fen, hl);
+  drawArrows(arrows);
+}
+BOARD_REDRAW.board = redrawReview;
 
 // Center of a square (e.g. "e4") in board units (8x8), honoring board flip.
 function squareCenterXY(name, flip) {
@@ -845,8 +1056,10 @@ function drawArrowsOn(boardEl, arrows, flip) {
   boardEl.appendChild(svg);
 }
 
-// Review board is always shown from White's perspective.
-const drawArrows = (arrows) => drawArrowsOn($("board"), arrows, false);
+const drawArrows = (arrows) => {
+  if (REVIEW_VIEW) REVIEW_VIEW.arrows = arrows;
+  drawArrowsOn($("board"), arrows, reviewFlip());
+};
 
 function gotoPly(ply) {
   if (!REVIEW) return;
@@ -971,7 +1184,7 @@ function showMoment(i) {
   document.querySelectorAll("#movelist .mv").forEach((el) => el.classList.remove("sel"));
   RETRY = { k, sel: null, done: false };
   markMoment(i);
-  fenToBoard(k.fen_before, null);
+  fenToBoard(k.fen_before, prevMoveHl(k.ply - 1));
   drawArrows([]);
   const mv = `${k.move_no}${k.side === "w" ? "." : "…"}`;
   $("navLabel").textContent = `Before ${mv} ${k.san}`;
@@ -991,23 +1204,32 @@ function showMoment(i) {
   $("kmReveal").onclick = () => { gotoPly(k.ply); markMoment(i); };
 }
 
+// Highlight for the move that led to ply `ply` (1-based), or null at the start.
+function prevMoveHl(ply) {
+  const m = REVIEW && ply > 0 ? REVIEW.moves[ply - 1] : null;
+  return m ? { from: m.uci.slice(0, 2), to: m.uci.slice(2, 4) } : null;
+}
+
+function retryOwn(s) {
+  if (!RETRY) return false;
+  const fen = RETRY.k.fen_before, map = fenPieces(fen);
+  return !!map[s] && (map[s] === map[s].toUpperCase()) === (fen.split(" ")[1] === "w");
+}
+
 function retrySquareClick(sq) {
   if (!RETRY || RETRY.done) return;
   const k = RETRY.k;
-  const map = fenPieces(k.fen_before);
-  const white = k.fen_before.split(" ")[1] === "w";
-  const own = (s) => map[s] && (map[s] === map[s].toUpperCase()) === white;
-  const hl = (s) => document.querySelectorAll("#board .sq").forEach((el) =>
-    el.classList.toggle("psel", el.dataset.sq === s));
-  if (RETRY.sel === null || own(sq)) {
-    if (!own(sq)) return;
+  const redraw = () => { fenToBoard(k.fen_before, REVIEW_VIEW && REVIEW_VIEW.hl); drawArrows([]); };
+  if (RETRY.sel === null || retryOwn(sq)) {
+    if (!retryOwn(sq)) return;
     RETRY.sel = sq === RETRY.sel ? null : sq;
-    hl(RETRY.sel);
+    redraw();
     return;
   }
-  let uci = RETRY.sel + sq;
-  if (map[RETRY.sel].toLowerCase() === "p" && (sq[1] === "8" || sq[1] === "1")) uci += "q";
-  RETRY.sel = null; hl(null);
+  const uci = withPromotion(fenPieces(k.fen_before), RETRY.sel, sq);
+  RETRY.sel = null;
+  if (!moveAllowed(k.fen_before, uci)) { redraw(); return; }   // not a legal target: drop it
+  redraw();
   gradeRetry(k, uci);
 }
 
@@ -1033,11 +1255,6 @@ async function gradeRetry(k, uci) {
     $("retryFb").innerHTML = `<div class="warnnote">⚠ ${e.message}</div>`;
   }
 }
-
-$("board").addEventListener("click", (e) => {
-  const el = e.target.closest(".sq");
-  if (el && RETRY) retrySquareClick(el.dataset.sq);
-});
 
 // Play the engine's suggested line out on the board: show the position after
 // line-move `idx`, with an arrow for that move. Driven by the engine-line chips.
@@ -1069,6 +1286,7 @@ document.addEventListener("keydown", (e) => {
 
 /* ===================== early/mid-game practice ===================== */
 let P_DRILLS = [], P_IDX = 0, P_SEL = null, P_DONE = false, P_FLIP = false;
+let P_ARROWS = [], P_LAST = null;   // what the drill board shows after a graded move
 let P_SCORE = { good: 0, total: 0 };
 let P_ENGINE_OK = true, practiceLoaded = false;
 
@@ -1134,33 +1352,26 @@ function fenPieces(fen) {
 
 // Draws a clickable practice board. Defaults to the drill board; the mistake
 // deck passes its own element, selected square and click handler.
+// `flip` is the board's default orientation (the side to move at the bottom);
+// the player's Flip button turns it around.
 function renderPBoard(fen, flip, opts = {}) {
   const boardEl = opts.el || $("pboard");
-  const selSq = "sel" in opts ? opts.sel : P_SEL;
-  const onClick = opts.onClick || pSquareClick;
   const map = fenPieces(fen);
-  let html = "";
-  for (let dr = 0; dr < 8; dr++) {
-    for (let dc = 0; dc < 8; dc++) {
-      const file = flip ? 7 - dc : dc;          // 0..7 (a..h)
-      const rank = flip ? dr + 1 : 8 - dr;      // 1..8
-      const name = "abcdefgh"[file] + rank;
-      const ch = map[name];
-      const dark = ((8 - rank) + file) % 2 === 1;
-      const sel = name === selSq ? " psel" : "";
-      const inner = ch ? `<span class="pc ${ch === ch.toUpperCase() ? "white" : "black"}">${PIECES[ch]}</span>` : "";
-      html += `<div class="sq ${dark ? "dark" : "light"}${sel}" data-sq="${name}">${inner}</div>`;
-    }
-  }
-  boardEl.innerHTML = html;
-  boardEl.querySelectorAll(".sq").forEach((s) => s.onclick = () => onClick(s.dataset.sq));
+  const white = fen.split(" ")[1] === "w";
+  drawBoard(boardEl, map, {
+    flip: flip !== BOARD_FLIP[boardEl.id], fen,
+    sel: "sel" in opts ? opts.sel : P_SEL,
+    last: opts.last || null,
+    onSquare: opts.onClick || pSquareClick,
+    canDrag: (s) => !!map[s] && (map[s] === map[s].toUpperCase()) === white,
+  });
 }
 
 function loadDrill(i) {
-  P_IDX = i; P_SEL = null; P_DONE = false;
+  P_IDX = i; P_SEL = null; P_DONE = false; P_ARROWS = []; P_LAST = null;
   const d = P_DRILLS[i];
   P_FLIP = d.side === "black";
-  renderPBoard(d.fen, P_FLIP);
+  drawDrillBoard();
   $("drillCounter").textContent = `Position ${i + 1} / ${P_DRILLS.length}`;
   $("drillTheme").textContent = d.theme;
   $("drillScore").textContent = P_SCORE.total ? `Score ${P_SCORE.good}/${P_SCORE.total}` : "";
@@ -1173,6 +1384,14 @@ function loadDrill(i) {
   $("drillNext").classList.add("hidden");
 }
 
+function drawDrillBoard() {
+  const d = P_DRILLS[P_IDX];
+  if (!d) return;
+  renderPBoard(d.fen, P_FLIP, { last: P_LAST });
+  if (P_ARROWS.length) drawArrowsOn($("pboard"), P_ARROWS, P_FLIP !== BOARD_FLIP.pboard);
+}
+BOARD_REDRAW.pboard = drawDrillBoard;
+
 function pSquareClick(sq) {
   if (P_DONE || !P_ENGINE_OK) return;
   const d = P_DRILLS[P_IDX];
@@ -1181,12 +1400,12 @@ function pSquareClick(sq) {
   const own = (s) => map[s] && (map[s] === map[s].toUpperCase()) === sideWhite;
   if (P_SEL === null) {
     if (!own(sq)) return;                 // must pick one of your own pieces
-    P_SEL = sq; renderPBoard(d.fen, P_FLIP); return;
+    P_SEL = sq; drawDrillBoard(); return;
   }
-  if (sq === P_SEL) { P_SEL = null; renderPBoard(d.fen, P_FLIP); return; }
-  if (own(sq)) { P_SEL = sq; renderPBoard(d.fen, P_FLIP); return; }  // reselect
-  let uci = P_SEL + sq;
-  if (map[P_SEL].toLowerCase() === "p" && (sq[1] === "8" || sq[1] === "1")) uci += "q";
+  if (sq === P_SEL) { P_SEL = null; drawDrillBoard(); return; }
+  if (own(sq)) { P_SEL = sq; drawDrillBoard(); return; }  // reselect
+  const uci = withPromotion(map, P_SEL, sq);
+  if (!moveAllowed(d.fen, uci)) { P_SEL = null; drawDrillBoard(); return; }
   submitDrill(uci);
 }
 
@@ -1198,17 +1417,17 @@ async function submitDrill(uci) {
     const g = await r.json();
     if (!r.ok) {
       $("drillFeedback").innerHTML = `<div class="warnnote">${(g && g.detail) || "Illegal move — try again."}</div>`;
-      P_SEL = null; renderPBoard(d.fen, P_FLIP);
+      P_SEL = null; drawDrillBoard();
       return;
     }
     P_DONE = true; P_SEL = null;
     const ok = ["Best", "Excellent", "Good", "Book"].includes(g.cls);
     P_SCORE.total++; if (ok) P_SCORE.good++;
-    renderPBoard(d.fen, P_FLIP);
-    const arrows = [{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: ok ? "#7cc66e" : "#e0934a" }];
+    P_ARROWS = [{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: ok ? "#7cc66e" : "#e0934a" }];
     if (g.best_uci && g.best_uci !== g.played_uci)
-      arrows.push({ from: g.best_uci.slice(0, 2), to: g.best_uci.slice(2, 4), color: "#6ea8df" });
-    drawArrowsOn($("pboard"), arrows, P_FLIP);
+      P_ARROWS.push({ from: g.best_uci.slice(0, 2), to: g.best_uci.slice(2, 4), color: "#6ea8df" });
+    P_LAST = { from: uci.slice(0, 2), to: uci.slice(2, 4) };
+    drawDrillBoard();
     renderDrillFeedback(g, d, ok);
     $("drillScore").textContent = `Score ${P_SCORE.good}/${P_SCORE.total}`;
     $("drillHint").classList.add("hidden");
@@ -1249,6 +1468,7 @@ $("drillNext").onclick = () => {
 const DECK_EMPTY = "Play and analyze a few games with Deep analysis on to build your deck.";
 let D_USER = null, D_CARDS = [], D_IDX = 0, D_SEL = null, D_DONE = false, D_BUSY = false;
 let D_HINTS = 0, D_SCORE = { good: 0, total: 0 };
+let D_ARROWS = [], D_LAST = null;
 
 function deckUser() {
   return LAST_REPORT && LAST_REPORT.player ? LAST_REPORT.player.username : null;
@@ -1293,11 +1513,14 @@ function deckFinished() {
 
 function drawDeckBoard() {
   const c = D_CARDS[D_IDX];
-  renderPBoard(c.fen, c.side === "black", { el: $("dboard"), sel: D_SEL, onClick: dSquareClick });
+  if (!c) return;
+  renderPBoard(c.fen, c.side === "black", { el: $("dboard"), sel: D_SEL, onClick: dSquareClick, last: D_LAST });
+  if (D_ARROWS.length) drawArrowsOn($("dboard"), D_ARROWS, (c.side === "black") !== BOARD_FLIP.dboard);
 }
+BOARD_REDRAW.dboard = drawDeckBoard;
 
 function loadCard(i) {
-  D_IDX = i; D_SEL = null; D_DONE = false; D_HINTS = 0;
+  D_IDX = i; D_SEL = null; D_DONE = false; D_HINTS = 0; D_ARROWS = []; D_LAST = null;
   const c = D_CARDS[i];
   $("deckEmpty").classList.add("hidden");
   $("deckBody").classList.remove("hidden");
@@ -1325,8 +1548,8 @@ function dSquareClick(sq) {
     D_SEL = own(sq) && sq !== D_SEL ? sq : null;
     drawDeckBoard(); return;
   }
-  let uci = D_SEL + sq;
-  if (map[D_SEL].toLowerCase() === "p" && (sq[1] === "8" || sq[1] === "1")) uci += "q";
+  const uci = withPromotion(map, D_SEL, sq);
+  if (!moveAllowed(c.fen, uci)) { D_SEL = null; drawDeckBoard(); return; }
   submitCard(uci);
 }
 
@@ -1348,11 +1571,11 @@ async function submitCard(uci) {
     }
     D_DONE = true; D_SEL = null;
     D_SCORE.total++; if (g.correct) D_SCORE.good++;
-    drawDeckBoard();
-    const arrows = [{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: g.correct ? "#7cc66e" : "#e0934a" }];
+    D_ARROWS = [{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: g.correct ? "#7cc66e" : "#e0934a" }];
     if (!g.correct && g.best_uci && g.best_uci.slice(0, 4) !== uci.slice(0, 4))
-      arrows.push({ from: g.best_uci.slice(0, 2), to: g.best_uci.slice(2, 4), color: "#6ea8df" });
-    drawArrowsOn($("dboard"), arrows, c.side === "black");
+      D_ARROWS.push({ from: g.best_uci.slice(0, 2), to: g.best_uci.slice(2, 4), color: "#6ea8df" });
+    D_LAST = { from: uci.slice(0, 2), to: uci.slice(2, 4) };
+    drawDeckBoard();
     renderCardFeedback(g, c);
     $("deckScore").textContent = `Solved ${D_SCORE.good}/${D_SCORE.total}`;
     $("deckHint").classList.add("hidden");
@@ -1415,8 +1638,8 @@ let S_MAP = {};          // setup-mode piece map {square: "P"|"k"|...}
 let S_TOOL = null;       // selected palette piece, "erase", or null
 let S_FEN = START_FEN;   // play-mode position
 let S_SEL = null;        // selected from-square in play mode
-let S_FLIP = false, S_BUSY = false, S_ENGINE_OK = true;
-let S_DRAG = null;       // square a drag started from
+let S_BUSY = false, S_ENGINE_OK = true;
+let S_LAST = null, S_ARROWS = [];   // last move played, and its grade arrow
 let S_HIST = [];         // {label, cls, fenBefore, feedback}
 
 function initSandbox() {
@@ -1431,8 +1654,7 @@ function initSandbox() {
 function buildPalette() {
   const tools = ["K", "Q", "R", "B", "N", "P", "k", "q", "r", "b", "n", "p"];
   $("sPalette").innerHTML = tools.map((t) =>
-    `<button class="pal" data-t="${t}" title="Place: click a square"><span class="pc ${
-      t === t.toUpperCase() ? "white" : "black"}">${PIECES[t]}</span></button>`).join("") +
+    `<button class="pal" data-t="${t}" title="Place: click a square"><span class="pc ${pieceClass(t)}"></span></button>`).join("") +
     `<button class="pal" data-t="erase" title="Remove pieces">✖</button>`;
   $("sPalette").querySelectorAll(".pal").forEach((b) => b.onclick = () => {
     S_TOOL = S_TOOL === b.dataset.t ? null : b.dataset.t;
@@ -1442,56 +1664,23 @@ function buildPalette() {
 }
 
 function renderSBoard() {
-  const map = S_MODE === "setup" ? S_MAP : fenPieces(S_FEN);
-  let html = "";
-  for (let dr = 0; dr < 8; dr++) {
-    for (let dc = 0; dc < 8; dc++) {
-      const file = S_FLIP ? 7 - dc : dc;
-      const rank = S_FLIP ? dr + 1 : 8 - dr;
-      const name = "abcdefgh"[file] + rank;
-      const ch = map[name];
-      const dark = ((8 - rank) + file) % 2 === 1;
-      const sel = name === S_SEL ? " psel" : "";
-      const inner = ch ? `<span class="pc ${ch === ch.toUpperCase() ? "white" : "black"}" draggable="true">${PIECES[ch]}</span>` : "";
-      html += `<div class="sq ${dark ? "dark" : "light"}${sel}" data-sq="${name}">${inner}</div>`;
-    }
-  }
-  const el = $("sboard");
-  el.innerHTML = html;
-  el.querySelectorAll(".sq").forEach((s) => {
-    s.onclick = () => sSquareClick(s.dataset.sq);
-    s.ondragover = (e) => { if (S_DRAG) e.preventDefault(); };
-    s.ondrop = (e) => { e.preventDefault(); sDrop(s.dataset.sq); };
+  const setup = S_MODE === "setup";
+  const map = setup ? S_MAP : fenPieces(S_FEN);
+  const whiteToMove = S_FEN.split(" ")[1] === "w";
+  drawBoard($("sboard"), map, {
+    flip: BOARD_FLIP.sboard,
+    fen: setup ? null : S_FEN,
+    sel: setup ? null : S_SEL,
+    last: setup ? null : S_LAST,
+    onSquare: sSquareClick,
+    onDrop: sDrop,
+    canDrag: (sq) => setup || (!S_BUSY && !!map[sq] && (map[sq] === map[sq].toUpperCase()) === whiteToMove),
   });
-  el.querySelectorAll(".sq .pc").forEach((pc) => {
-    const sq = pc.parentElement.dataset.sq;
-    pc.ondragstart = (e) => {
-      if (!sDragStart(sq)) { e.preventDefault(); return; }
-      e.dataTransfer.effectAllowed = "move";
-      try { e.dataTransfer.setData("text/plain", sq); } catch (_) { /* older browsers */ }
-      pc.parentElement.classList.add("psel");
-    };
-    // If the drop landed off the board (or was cancelled), just reset the view.
-    pc.ondragend = () => { if (S_DRAG) { S_DRAG = null; renderSBoard(); } };
-  });
+  if (!setup && S_ARROWS.length) drawArrowsOn($("sboard"), S_ARROWS, BOARD_FLIP.sboard);
 }
+BOARD_REDRAW.sboard = renderSBoard;
 
-function sDragStart(sq) {
-  if (S_MODE === "play") {
-    if (S_BUSY) return false;
-    const map = fenPieces(S_FEN);
-    const whiteToMove = S_FEN.split(" ")[1] === "w";
-    if (!map[sq] || (map[sq] === map[sq].toUpperCase()) !== whiteToMove) return false;
-    S_SEL = null;
-  }
-  S_DRAG = sq;
-  return true;
-}
-
-function sDrop(to) {
-  const from = S_DRAG;
-  S_DRAG = null;
-  if (!from || from === to) { renderSBoard(); return; }
+function sDrop(from, to) {
   if (S_MODE === "setup") {
     S_MAP[to] = S_MAP[from];
     delete S_MAP[from];
@@ -1499,9 +1688,9 @@ function sDrop(to) {
     return;
   }
   if (S_BUSY) return;
-  const map = fenPieces(S_FEN);
-  let uci = from + to;
-  if (map[from] && map[from].toLowerCase() === "p" && (to[1] === "8" || to[1] === "1")) uci += "q";
+  const uci = withPromotion(fenPieces(S_FEN), from, to);
+  if (!moveAllowed(S_FEN, uci)) { S_SEL = null; renderSBoard(); return; }
+  S_SEL = null;
   submitSandboxMove(uci);
 }
 
@@ -1547,8 +1736,8 @@ function sSquareClick(sq) {
   }
   if (sq === S_SEL) { S_SEL = null; renderSBoard(); return; }
   if (own(sq)) { S_SEL = sq; renderSBoard(); return; }   // reselect
-  let uci = S_SEL + sq;
-  if (map[S_SEL].toLowerCase() === "p" && (sq[1] === "8" || sq[1] === "1")) uci += "q";
+  const uci = withPromotion(map, S_SEL, sq);
+  if (!moveAllowed(S_FEN, uci)) { S_SEL = null; renderSBoard(); return; }
   submitSandboxMove(uci);
 }
 
@@ -1579,7 +1768,7 @@ async function enterPlay() {
     const v = await r.json();
     if (!v.valid) { sNote("⚠ " + v.reason); return; }
     S_ENGINE_OK = !!v.engine_available;
-    S_MODE = "play"; S_FEN = fen; S_SEL = null; S_HIST = [];
+    S_MODE = "play"; S_FEN = fen; S_SEL = null; S_HIST = []; S_LAST = null; S_ARROWS = [];
     renderSandbox(); renderSHistory();
     if (v.game_over) sNote(v.game_over.text);
     else $("sFeedback").innerHTML = `<div class="hintnote">${
@@ -1613,11 +1802,11 @@ async function submitSandboxMove(uci) {
     }
     S_SEL = null;
     S_FEN = g.new_fen;
-    renderSBoard();
     const ok = !g.graded || ["Best", "Excellent", "Good", "Book"].includes(g.cls);
-    drawArrowsOn($("sboard"),
-      [{ from: g.uci.slice(0, 2), to: g.uci.slice(2, 4), color: ok ? "#7cc66e" : "#e0934a" }],
-      S_FLIP);
+    S_LAST = { from: g.uci.slice(0, 2), to: g.uci.slice(2, 4) };
+    // Only flag a weak move with an arrow; the highlight already shows the move.
+    S_ARROWS = ok ? [] : [{ ...S_LAST, color: "#e0934a" }];
+    renderSBoard();
     renderSandboxFeedback(g, whiteMoved);
     pushSHistory(g, before, whiteMoved);
     updateSandboxBar();
@@ -1659,6 +1848,8 @@ function pushSHistory(g, before, whiteMoved) {
     label: `${moveNo}${whiteMoved ? "." : "…"} ${g.san}`,
     cls: g.graded ? g.cls : null,
     fenBefore: before,
+    lastBefore: S_HIST.length ? S_HIST[S_HIST.length - 1].last : null,
+    last: { from: g.uci.slice(0, 2), to: g.uci.slice(2, 4) },
     feedback: $("sFeedback").innerHTML,
   });
   renderSHistory();
@@ -1688,12 +1879,11 @@ function bindSandbox() {
   };
   $("sPlayBtn").onclick = enterPlay;
   $("sEdit").onclick = enterSetup;
-  $("sFlip").onclick = () => { S_FLIP = !S_FLIP; renderSBoard(); };
   $("sUndo").onclick = () => {
     const last = S_HIST.pop();
     if (!last) return;
     S_FEN = last.fenBefore;
-    S_SEL = null;
+    S_SEL = null; S_LAST = last.lastBefore; S_ARROWS = [];
     renderSBoard(); renderSHistory(); updateSandboxBar();
     $("sStatus").textContent = "";
     $("sFeedback").innerHTML = `<div class="hintnote">Move undone — it's ${
@@ -1707,6 +1897,8 @@ function bindSandbox() {
     }
   };
 }
+
+initBoardTools();
 
 // Allow ?u=username deep links.
 const pre = new URLSearchParams(location.search).get("u");

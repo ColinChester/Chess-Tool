@@ -513,6 +513,24 @@ def board_validate(fen: str = Query(..., min_length=10)):
     }
 
 
+@app.get("/api/board/legal")
+def board_legal(fen: str = Query(..., min_length=10)):
+    """Legal moves in a position, for the move-hint dots on every board.
+
+    Moves are from+to squares only (promotions collapse to one entry, since the
+    boards auto-queen). `check` names the king's square when the side to move
+    is in check, so the board can mark it."""
+    try:
+        board = chess.Board(fen)
+    except Exception:
+        raise HTTPException(status_code=422, detail="Could not read that position.")
+    if _fen_error(board):
+        return {"moves": [], "check": None}
+    moves = sorted({m.uci()[:4] for m in board.legal_moves})
+    king = board.king(board.turn) if board.is_check() else None
+    return {"moves": moves, "check": chess.square_name(king) if king is not None else None}
+
+
 @app.get("/api/board/move")
 def board_move(
     fen: str = Query(..., min_length=10),

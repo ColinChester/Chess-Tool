@@ -75,11 +75,20 @@ full move-by-move breakdown powered by Stockfish (depth 14):
 
 - a board you can step through (← / → keys or the nav buttons) with the last
   move highlighted and a live **evaluation bar**;
-- each move **classified** — Best / Excellent / Good / Book / Inaccuracy /
-  Mistake / Blunder — with a colour-coded summary;
+- each move **classified** — Brilliant / Best / Excellent / Good / Book /
+  Inaccuracy / Mistake / Blunder — with a colour-coded summary (Brilliant is a
+  sacrifice that the engine agrees with);
 - for every move: the **engine's recommended move** and principal line;
-- **plain-language explanations** for the key moves (what Stockfish preferred,
-  the eval swing it caused, and whether it hung material).
+- **plain-language explanations** for every move, good or bad:
+  - a good move says *why it works*: the tactic it plays (fork, pin, skewer,
+    discovered attack, sacrifice, mate threat), the threat it stops or the
+    piece it saves, or the quieter idea behind it (developing, castling,
+    pushing a passed pawn), plus where the engine's line goes and what it wins;
+  - a mistake says what went wrong, then *why the opponent's reply hurts*
+    (the same analysis applied to their best answer, with its line) and *why
+    the better move works*.
+  Every piece and square named is checked on the board, and material claims
+  about a line are only made when the evaluation backs them up.
 
 ### Practice — early/mid-game drills
 
@@ -250,6 +259,8 @@ chessstats/
   analysis.py           the six-skill statistical engine + tips
   details.py            per-skill drill-down panels + endgame analysis
   engine.py             Stockfish: per-game eval, caching, and game review
+  motifs.py             names why a costly move went wrong (hung piece, fork allowed, ...)
+  ideas.py              names why a move works (tactics, threats, the line that follows)
   practice.py           curated fundamentals guide + drill positions
   profile.py            player profile (SQLite): mistake history, weekly focus habit,
                         own-mistake trainer cards (spaced repetition)

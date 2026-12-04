@@ -133,6 +133,7 @@
         <div id="deckBody" class="drillbody hidden">
           <div class="drillleft">
             <div id="dboard" class="board pboard"></div>
+            <div class="boardtools" data-board="dboard"></div>
             <div id="deckTurn" class="drillturn"></div>
           </div>
           <div class="drillright">
@@ -160,6 +161,7 @@
         <div class="drillbody">
           <div class="drillleft">
             <div id="pboard" class="board pboard"></div>
+            <div class="boardtools" data-board="pboard"></div>
             <div id="drillTurn" class="drillturn"></div>
           </div>
           <div class="drillright">
@@ -190,6 +192,7 @@
         <div class="drillbody">
           <div class="drillleft">
             <div id="sboard" class="board pboard"></div>
+            <div class="boardtools" data-board="sboard"></div>
 
             <!-- setup-mode controls -->
             <div id="sSetup">
@@ -217,7 +220,6 @@
             <div id="sPlayCtl" class="hidden">
               <div class="setuprow">
                 <button id="sUndo" class="btn-ghost">↶ Undo</button>
-                <button id="sFlip" class="btn-ghost">⇅ Flip</button>
                 <button id="sEdit" class="btn-ghost">✎ Edit board</button>
               </div>
               <div class="setuprow">
@@ -257,6 +259,7 @@
             <button id="navNext" title="Next (→)">›</button>
             <button id="navLast" title="End">⏭</button>
           </div>
+          <div class="boardtools" data-board="board"></div>
           <div id="summarybar" class="summarybar"></div>
         </div>
         <div class="reviewright">

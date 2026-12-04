@@ -23,7 +23,7 @@ from chessstats import __version__
 from chessstats import profile as player_profile
 from chessstats.analysis import analyze
 from chessstats.cache import BoundedTTLCache
-from chessstats.chesscom import ChessComClient, ChessComError
+from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
 from chessstats.details import build_details, enrich_tips
 from chessstats.engine import EngineAnalyzer
 from chessstats.pgn import ParsedGame, parse_game
@@ -128,6 +128,8 @@ def report(
         raw_games = client.recent_games(username, limit=limit, time_classes=classes)
     except ChessComError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except ChessComSlow as e:
+        raise HTTPException(status_code=504, detail=str(e))
     except Exception as e:  # network etc.
         raise HTTPException(status_code=502, detail=f"chess.com request failed: {e}")
 
@@ -342,6 +344,8 @@ def review(
                     break
         except ChessComError as e:
             raise HTTPException(status_code=404, detail=str(e))
+        except ChessComSlow as e:
+            raise HTTPException(status_code=504, detail=str(e))
     if raw is None:
         raise HTTPException(status_code=404, detail="Game not found for this user.")
 

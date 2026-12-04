@@ -773,7 +773,11 @@ function setBoardSize(px) {
   px = Math.max(BOARD_MIN, Math.min(BOARD_MAX, Math.round(px)));
   document.documentElement.style.setProperty("--board-size", px + "px");
   try { localStorage.setItem(BOARD_SIZE_KEY, String(px)); } catch (_) { /* fine */ }
-  document.querySelectorAll(".boardtools input[type=range]").forEach((r) => { r.value = px; });
+  const fill = ((px - BOARD_MIN) / (BOARD_MAX - BOARD_MIN) * 100).toFixed(1) + "%";
+  document.querySelectorAll(".boardtools input[type=range]").forEach((r) => {
+    r.value = px;
+    r.style.setProperty("--fill", fill);   // filled part of the track (Chrome/Safari)
+  });
 }
 
 // Toolbar under each board: flip, and a size slider with − / + buttons.

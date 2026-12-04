@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -15,7 +16,7 @@ from typing import Dict, List, Optional
 
 import chess
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -98,9 +99,28 @@ def _warm_async(username: str, parsed: List[ParsedGame]) -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
+_ASSET_RE = re.compile(r'(/static/([\w.-]+\.(?:css|js)))(\?v=[\w.-]*)?"')
+
+
+def _asset_version(name: str) -> str:
+    """Short content hash of a static file, so its URL changes whenever it does."""
+    try:
+        return hashlib.sha1((STATIC_DIR / name).read_bytes()).hexdigest()[:10]
+    except OSError:
+        return __version__
+
+
 @app.get("/")
 def index():
-    return FileResponse(STATIC_DIR / "index.html")
+    """index.html with each local CSS/JS URL stamped with its content hash.
+
+    Browsers (Firefox especially) cache static files heuristically, so a
+    hand-bumped ?v= is easy to forget and leaves new JS running against an old
+    stylesheet. Stamping the hash at serve time makes every change a new URL,
+    and no-cache on the page makes the browser check for a new one each visit."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    html = _ASSET_RE.sub(lambda m: f'{m.group(1)}?v={_asset_version(m.group(2))}"', html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/report")

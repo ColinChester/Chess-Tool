@@ -409,7 +409,7 @@ def practice_grade(
 
 
 # Grades that count as solving a trainer card when Stockfish judges the move.
-GOOD_CLASSES = ("Best", "Excellent", "Good", "Book")
+GOOD_CLASSES = ("Brilliant", "Best", "Excellent", "Good", "Book")
 USERNAME_RE = r"^@?[A-Za-z0-9_-]{1,50}$"
 
 

@@ -722,6 +722,8 @@ button:disabled, button[disabled] { opacity: .5; cursor: default; transform: non
   letter-spacing: .03em; padding-top: 2px; }
 .coach .cline.ask span:last-child { color: var(--accent); font-weight: 500; }
 .coach .cevals { font-size: 12px; color: var(--muted); }
+.coach .ccause.good { background: var(--good-soft); color: var(--good); }
+.coach.praise .cswing { color: inherit; font-weight: 500; }
 @media (max-width: 560px) { .coach .cline { grid-template-columns: 1fr; gap: 2px; } }
 
 /* ---- Review: key moments + retry ---- */

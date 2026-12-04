@@ -1008,7 +1008,7 @@ async function openReview(uuid) {
 }
 
 function renderSummary(sum) {
-  const order = ["Best", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Miss", "Blunder"];
+  const order = ["Brilliant", "Best", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Miss", "Blunder"];
   $("summarybar").innerHTML = order.filter((k) => sum[k]).map((k) =>
     `<span class="chip cls-${k}">${sum[k]} ${k}</span>`).join("");
 }
@@ -1146,9 +1146,26 @@ function coachHtml(c) {
   return `<div class="coach">
       <div class="chead">${cause}${also}<span class="cswing">${c.swing || ""}</span></div>
       ${row("What happened", c.what || c.headline, "what")}
+      ${row("Why it hurts", c.why, "why")}
       ${row("What you missed", c.missed, "missed")}
+      ${row("Why it's better", c.better, "better")}
       ${row("Next time, ask", c.ask, "ask")}
       ${c.evals ? `<div class="cevals">${c.evals}</div>` : ""}
+    </div>`;
+}
+
+// Why a good move works: the tactic or idea it plays and the engine's line.
+function praiseHtml(p) {
+  if (!p) return "";
+  const row = (label, text, cls) => text
+    ? `<div class="cline ${cls}"><span class="clabel">${label}</span><span>${text}</span></div>` : "";
+  const chips = (p.labels || []).map((l) => `<span class="ccause good">${l}</span>`).join("");
+  return `<div class="coach praise">
+      <div class="chead">${chips}<span class="cswing">${p.headline}</span></div>
+      ${row("Why it works", p.why, "what")}
+      ${row("What follows", p.line, "line")}
+      ${row("Also good", p.alt, "missed")}
+      ${p.evals ? `<div class="cevals">${p.evals}</div>` : ""}
     </div>`;
 }
 
@@ -1166,6 +1183,8 @@ function renderMoveInfo(m) {
     : "";
   const body = m.coach
     ? coachHtml(m.coach)
+    : m.praise
+    ? praiseHtml(m.praise)
     : m.explanation
     ? m.explanation
     : `${who} played <b>${m.san}</b>. Engine's choice: ${m.best_san || "—"}. Evaluation: ${evalP >= 0 ? "+" : ""}${evalP} (White).`;
@@ -1215,7 +1234,8 @@ function showMoment(i) {
     gotoPly(k.ply);
     markMoment(i);
     $("moveinfo").insertAdjacentHTML("afterbegin",
-      `<div class="kmbanner good">${k.title}: you found the engine's top move here.</div>`);
+      `<div class="kmbanner good">${k.title}: ${k.cls === "Brilliant"
+        ? "you found a sacrifice that works." : "you found the engine's top move here."}</div>`);
     return;
   }
   REVIEW_PLY = k.ply - 1;
@@ -1279,11 +1299,12 @@ async function gradeRetry(k, uci) {
     const g = await r.json();
     if (!r.ok) { $("retryFb").innerHTML = `<div class="warnnote">${g.detail || "That move isn't legal here."}</div>`; return; }
     drawArrows([{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: "#6ea8df" }]);
-    const good = ["Best", "Excellent", "Good", "Book"].includes(g.cls);
+    const good = ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(g.cls);
     if (good) {
       RETRY.done = true;
       $("retryFb").innerHTML = `<div class="okbanner">✓ <b>${g.played_san}</b> works (${g.cls.toLowerCase()}).
-        ${g.played_uci === k.best_uci ? "That's the engine's top choice." : `The engine's top choice was ${k.best_san}.`}</div>`;
+        ${g.played_uci === k.best_uci ? "That's the engine's top choice." : `The engine's top choice was ${k.best_san}.`}</div>
+        ${g.praise ? praiseHtml(g.praise) : ""}`;
     } else {
       $("retryFb").innerHTML = `<div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b></div>
         ${g.coach ? coachHtml(g.coach) : `<div class="fbbody">${g.comment}</div>`}
@@ -1459,7 +1480,7 @@ async function submitDrill(uci) {
       return;
     }
     P_DONE = true; P_SEL = null;
-    const ok = ["Best", "Excellent", "Good", "Book"].includes(g.cls);
+    const ok = ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(g.cls);
     P_SCORE.total++; if (ok) P_SCORE.good++;
     P_ARROWS = [{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: ok ? "#7cc66e" : "#e0934a" }];
     if (g.best_uci && g.best_uci !== g.played_uci)
@@ -1486,7 +1507,7 @@ function renderDrillFeedback(g, d, ok) {
   $("drillFeedback").innerHTML = `
     <div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b>
       <span class="fbeval">eval ${evalTxt}</span></div>
-    <div class="fbbody">${g.coach ? coachHtml(g.coach) : g.comment}</div>
+    <div class="fbbody">${g.coach ? coachHtml(g.coach) : g.praise ? praiseHtml(g.praise) : g.comment}</div>
     <div class="fbprinciple"><b>Why this matters:</b> ${d.principle}</div>
     ${showBest ? legend : ""}`;
 }
@@ -1641,6 +1662,7 @@ function renderCardFeedback(g, c) {
     : `<span class="tag deckmiss">Not yet</span>`;
   const cls = g.cls ? `<span class="tag cls-${g.cls}">${g.cls}</span>` : "";
   const body = g.coach ? coachHtml(g.coach)
+    : g.praise ? praiseHtml(g.praise)
     : g.comment ? g.comment
     : g.correct ? `${g.played_san} is the move the engine found in your game.`
     : `The engine's move here was <b>${g.best_san}</b>.`;
@@ -1840,7 +1862,7 @@ async function submitSandboxMove(uci) {
     }
     S_SEL = null;
     S_FEN = g.new_fen;
-    const ok = !g.graded || ["Best", "Excellent", "Good", "Book"].includes(g.cls);
+    const ok = !g.graded || ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(g.cls);
     S_LAST = { from: g.uci.slice(0, 2), to: g.uci.slice(2, 4) };
     // Only flag a weak move with an arrow; the highlight already shows the move.
     S_ARROWS = ok ? [] : [{ ...S_LAST, color: "#e0934a" }];

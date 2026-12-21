@@ -28,6 +28,7 @@ from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
 from chessstats.details import build_details, enrich_tips
 from chessstats.engine import EngineAnalyzer
 from chessstats.pgn import ParsedGame, parse_game
+from chessstats.positions import position_error as _fen_error
 from chessstats.practice import DRILLS, GUIDE
 
 BASE_DIR = Path(__file__).parent
@@ -403,7 +404,12 @@ def practice_grade(
                             detail="Stockfish is not installed; drills are unavailable.")
     result = analyzer.grade_move(fen, move, depth=depth, beginner=beginner)
     if result.get("error"):
-        code = 422 if result.get("illegal") else 400
+        if result.get("engine_failed"):
+            code = 503
+        elif result.get("illegal") or result.get("invalid_position"):
+            code = 422
+        else:
+            code = 400
         raise HTTPException(status_code=code, detail=result["error"])
     return result
 
@@ -479,31 +485,6 @@ def trainer_answer(body: TrainerAnswer):
                retired=due is None,
                next_due_days=None if due is None else round((due - now) / 86400, 3))
     return out
-
-
-def _fen_error(board: chess.Board) -> Optional[str]:
-    """Human-readable reason a set-up position can't be played, or None."""
-    status = board.status()
-    if status == chess.STATUS_VALID:
-        return None
-    checks = [
-        (chess.STATUS_NO_WHITE_KING, "White needs a king."),
-        (chess.STATUS_NO_BLACK_KING, "Black needs a king."),
-        (chess.STATUS_TOO_MANY_KINGS, "Each side can only have one king."),
-        (chess.STATUS_TOO_MANY_WHITE_PIECES, "White has more than 16 pieces."),
-        (chess.STATUS_TOO_MANY_BLACK_PIECES, "Black has more than 16 pieces."),
-        (chess.STATUS_TOO_MANY_WHITE_PAWNS, "White has more than 8 pawns."),
-        (chess.STATUS_TOO_MANY_BLACK_PAWNS, "Black has more than 8 pawns."),
-        (chess.STATUS_PAWNS_ON_BACKRANK, "Pawns can't stand on the first or eighth rank."),
-        (chess.STATUS_OPPOSITE_CHECK,
-         "The side not to move is in check — switch the side to move."),
-        (chess.STATUS_TOO_MANY_CHECKERS, "This check isn't possible."),
-        (chess.STATUS_IMPOSSIBLE_CHECK, "This check isn't possible."),
-    ]
-    for flag, msg in checks:
-        if status & flag:
-            return msg
-    return "That position isn't playable."
 
 
 def _game_over_info(board: chess.Board) -> Optional[dict]:

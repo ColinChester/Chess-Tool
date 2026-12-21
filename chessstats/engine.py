@@ -9,7 +9,7 @@ the metrics the dashboard's detail panels need:
   * the best advantage / worst disadvantage the user reached
   * the evaluation at the moment a game became an endgame
 
-Results are cached to disk per game (keyed by uuid + depth), so a re-run only
+Results are cached to disk per game (keyed by uuid + player side + depth), so a re-run only
 evaluates games it hasn't seen before.
 
 Enable: `brew install stockfish` (or set STOCKFISH_PATH).
@@ -31,6 +31,7 @@ import chess
 
 from . import ideas, motifs
 from .pgn import ParsedGame
+from .positions import position_error
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache" / "engine"
 
@@ -518,9 +519,13 @@ class EngineAnalyzer:
     # -- cache -------------------------------------------------------------
     def _cache_key(self, g: ParsedGame) -> str:
         raw = g.uuid or g.url or "".join(m.san for m in g.moves)
-        # Bump the schema tag (v3) whenever GameEval's fields change so stale
+        # A game has two players and GameEval holds the analysed player's
+        # numbers, so the side is part of the key: analysing the same game for
+        # the opponent must not return the first player's results.
+        side = "w" if g.user_color == chess.WHITE else "b"
+        # Bump the schema tag (v4) whenever GameEval's fields change so stale
         # cache entries are recomputed rather than loaded with missing fields.
-        h = hashlib.sha1(f"{raw}|d{self.depth}|v3".encode()).hexdigest()[:20]
+        h = hashlib.sha1(f"{raw}|{side}|d{self.depth}|v4".encode()).hexdigest()[:20]
         return h
 
     def _cache_path(self, g: ParsedGame) -> Path:
@@ -894,11 +899,20 @@ class EngineAnalyzer:
 
         Evaluates the position, the engine's best move, and the move the player
         chose, then classifies it and writes a short coaching note. Returns
-        {"error": ...} for an illegal/unreadable move instead of raising."""
+        {"error": ...} instead of raising: for an unreadable position or move,
+        for a position the engine can't search (no king, the side not to move
+        in check, game already over), for an illegal move, and if the engine
+        fails."""
         try:
             board = chess.Board(fen)
         except Exception:
             return {"error": "Could not read that position."}
+        # Stockfish can crash on an impossible position, so never send it one.
+        reason = position_error(board)
+        if reason:
+            return {"error": reason, "invalid_position": True}
+        if board.is_game_over():
+            return {"error": "The game is already over.", "invalid_position": True}
 
         try:
             move = chess.Move.from_uci(uci)
@@ -913,32 +927,37 @@ class EngineAnalyzer:
             return {"error": "That isn't a legal move here.", "illegal": True}
 
         mover_white = board.turn == chess.WHITE
-        with self._shared_engine() as engine:
-            info = engine.analyse(board, self._chess_engine.Limit(depth=depth))
-            before = info["score"].white().score(mate_score=CLAMP) or 0
-            pv = list(info.get("pv", []))
-            best = pv[0] if pv else None
-            best_san = board.san(best) if best else None
-            best_uci = best.uci() if best else None
-            best_line, lb = [], board.copy()
-            for mv in pv[:6]:
-                try:
-                    best_line.append(lb.san(mv)); lb.push(mv)
-                except Exception:
-                    break
-            signals = {
-                "best_is_capture": bool(best and board.is_capture(best)),
-                "best_is_check": bool(best and board.gives_check(best)),
-                "best_wins_material": _line_material_swing(board, pv[:6]),
-            }
-            played_san = board.san(move)
-            mate_before = info["score"].white().mate()
-            before_board = board.copy()
-            board.push(move)
-            info2 = engine.analyse(board, self._chess_engine.Limit(depth=depth))
-            after = info2["score"].white().score(mate_score=CLAMP) or 0
-            mate_after = info2["score"].white().mate()
-            opp_pv = list(info2.get("pv", []))[:6]
+        try:
+            with self._shared_engine() as engine:
+                info = engine.analyse(board, self._chess_engine.Limit(depth=depth))
+                before = info["score"].white().score(mate_score=CLAMP) or 0
+                pv = list(info.get("pv", []))
+                best = pv[0] if pv else None
+                best_san = board.san(best) if best else None
+                best_uci = best.uci() if best else None
+                best_line, lb = [], board.copy()
+                for mv in pv[:6]:
+                    try:
+                        best_line.append(lb.san(mv)); lb.push(mv)
+                    except Exception:
+                        break
+                signals = {
+                    "best_is_capture": bool(best and board.is_capture(best)),
+                    "best_is_check": bool(best and board.gives_check(best)),
+                    "best_wins_material": _line_material_swing(board, pv[:6]),
+                }
+                played_san = board.san(move)
+                mate_before = info["score"].white().mate()
+                before_board = board.copy()
+                board.push(move)
+                info2 = engine.analyse(board, self._chess_engine.Limit(depth=depth))
+                after = info2["score"].white().score(mate_score=CLAMP) or 0
+                mate_after = info2["score"].white().mate()
+                opp_pv = list(info2.get("pv", []))[:6]
+        except (self._chess_engine.EngineError, TimeoutError, OSError):
+            # The shared engine is recreated on the next request.
+            return {"error": "The engine couldn't analyse that position.",
+                    "engine_failed": True}
 
         before_c, after_c = _clamp(before), _clamp(after)
         loss = max(0, (before_c - after_c) if mover_white else (after_c - before_c))

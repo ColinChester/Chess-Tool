@@ -152,7 +152,7 @@ deep run takes ~1–2 minutes (depth 12); **results are cached per game** in
 ## Setup & run
 
 ```bash
-cd "Chess Stats"
+git clone https://github.com/ColinChester/Chess-Tool.git && cd Chess-Tool
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python app.py            # or: uvicorn app:app --reload
@@ -168,9 +168,10 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The suite covers PGN/move parsing, the six skill scores and the Board
-endpoints. It never calls chess.com and forces Stockfish off, so it runs the
-same everywhere. GitHub Actions runs it on every push to `main` and every PR
+The suite covers PGN/move parsing, the six skill scores, the Board and
+practice endpoints and the engine cache. It never calls chess.com and forces
+Stockfish off, so it runs the same everywhere; the one deep-job test that needs
+a real Stockfish binary skips without it. GitHub Actions runs it on every push to `main` and every PR
 (`.github/workflows/tests.yml`).
 
 ## Deploy (Docker)
@@ -209,13 +210,6 @@ docker run -p 8000:8000 -v chess-stats-cache:/app/.cache chess-stats
 
 ```bash
 docker run -p 8000:8000 -e CHESSCOM_CONTACT=you@example.org chess-stats
-```
-
-## Tests
-
-```bash
-pip install pytest httpx
-pytest                     # Deep-job tests need Stockfish; they skip without it
 ```
 
 ## API
@@ -262,12 +256,19 @@ chessstats/
   motifs.py             names why a costly move went wrong (hung piece, fork allowed, ...)
   ideas.py              names why a move works (tactics, threats, the line that follows)
   practice.py           curated fundamentals guide + drill positions
+  positions.py          checks a position is playable before it reaches the engine
   profile.py            player profile (SQLite): mistake history, weekly focus habit,
                         own-mistake trainer cards (spaced repetition)
 static/                 dashboard (HTML/CSS/JS, Chart.js) — Analysis / Practice / Board tabs
 .cache/engine/          per-game engine results (auto-created)
 .cache/profiles.sqlite3 player profiles (auto-created; PROFILE_DB)
 ```
+
+## How it was built
+
+Much of this code was written with Claude Code, an AI coding assistant,
+working from my direction. Commits it authored are labelled as Claude in the
+history.
 
 ## Notes & honesty
 

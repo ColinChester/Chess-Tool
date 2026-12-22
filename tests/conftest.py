@@ -57,3 +57,11 @@ def raw_game(pgn: str = SCHOLARS_MATE_PGN, *, white="alice", black="bob",
     }
     g.update(extra)
     return g
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits(monkeypatch):
+    """Each test starts with empty rate-limit budgets at the default limits."""
+    import app as app_module
+    from chessstats.ratelimit import DEFAULT_LIMITS, RateLimiter
+    monkeypatch.setattr(app_module, "RATE_LIMITER", RateLimiter(DEFAULT_LIMITS))

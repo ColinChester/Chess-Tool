@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from chessstats import __version__
 from chessstats import profile as player_profile
+from chessstats import ratelimit
 from chessstats.analysis import analyze
 from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
@@ -49,6 +50,29 @@ def _env_int(name: str, default: int) -> int:
         return max(1, int(os.environ.get(name, default)))
     except ValueError:
         return default
+
+
+# Per-client request budgets (see chessstats/ratelimit.py), so one visitor
+# can't keep Stockfish or the chess.com client busy for everyone else.
+RATE_LIMITER = ratelimit.RateLimiter(ratelimit.limits_from_env())
+TRUSTED_PROXIES = ratelimit.trusted_proxies_from_env()
+
+
+@app.middleware("http")
+async def rate_limit(request, call_next):
+    group = ratelimit.group_for(request.url.path)
+    if group is not None:
+        ip = ratelimit.client_ip(request.client.host if request.client else None,
+                                 request.headers.get("x-forwarded-for"), TRUSTED_PROXIES)
+        allowed, retry = RATE_LIMITER.check(ip, group)
+        if not allowed:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": f"Too many requests. Please wait {retry} seconds "
+                                   "and try again."},
+                headers={"Retry-After": str(retry)},
+            )
+    return await call_next(request)
 
 
 # In-process caches, capped so a public deployment can't grow memory without

@@ -185,8 +185,8 @@ docker build -t chess-stats .
 docker run -p 8000:8000 chess-stats     # then open http://127.0.0.1:8000
 ```
 
-This image runs on any host that builds from a Dockerfile (e.g. Hugging Face
-Spaces, Render, Fly.io). The on-disk engine cache (`.cache/`) is ephemeral on
+This image runs on any host that builds from a Dockerfile (e.g. Render,
+Fly.io, or a small VPS). The on-disk engine cache (`.cache/`) is ephemeral on
 such hosts and is simply recomputed after a restart. If Stockfish ever isn't
 present, the app still runs and disables the deep-analysis endpoints.
 
@@ -207,10 +207,19 @@ docker run -p 8000:8000 -v chess-stats-cache:/app/.cache chess-stats
 | `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
 | `DEEP_JOB_WORKERS` | `1` | Deep (Stockfish) report jobs that may run at once; extra jobs queue. |
 | `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history, mistake deck). `off` disables profiles: nothing is stored. |
+| `RATE_LIMIT_REPORT` | `10` | Reports (`/api/report`) each visitor may request per minute. Reports call chess.com and start background engine work. |
+| `RATE_LIMIT_ENGINE` | `30` | Stockfish calls (review, drill grading, Board moves, trainer answers) per visitor per minute. |
+| `RATE_LIMIT_API` | `240` | Other API calls per visitor per minute, including the page's progress polling. |
+| `RATE_LIMIT_TRUSTED_PROXIES` | `0` | How many proxies sit in front of the app and append to `X-Forwarded-For`. Leave at `0` when visitors connect directly; set it (usually `1`) behind a hosting platform's proxy or a tunnel so each visitor is counted separately. |
 
 ```bash
 docker run -p 8000:8000 -e CHESSCOM_CONTACT=you@example.org chess-stats
 ```
+
+Rate limits are per visitor over a rolling minute; a request over the limit
+gets HTTP 429 with a `Retry-After` header, and the page shows the wait. Set any
+`RATE_LIMIT_*` budget to `0` to turn that limit off. Budgets are kept in
+memory, so they reset when the app restarts.
 
 ## API
 
@@ -257,6 +266,7 @@ chessstats/
   ideas.py              names why a move works (tactics, threats, the line that follows)
   practice.py           curated fundamentals guide + drill positions
   positions.py          checks a position is playable before it reaches the engine
+  ratelimit.py          per-visitor request budgets for public hosting
   profile.py            player profile (SQLite): mistake history, weekly focus habit,
                         own-mistake trainer cards (spaced repetition)
 static/                 dashboard (HTML/CSS/JS, Chart.js) — Analysis / Practice / Board tabs

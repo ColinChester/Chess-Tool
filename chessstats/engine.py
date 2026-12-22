@@ -35,12 +35,22 @@ from .positions import position_error
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache" / "engine"
 
+def _env_int(name: str, default: int, lo: int = 1) -> int:
+    try:
+        return max(lo, int(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
 # Stockfish defaults to 1 thread / 16 MB hash, which wastes most machines.
 # The shared (latency-sensitive) engine gets every core and a big hash; each
 # bulk worker is single-threaded, and the pool leaves one core for the server.
-_CPUS = os.cpu_count() or 2
-_SHARED_HASH_MB = 256
-_BULK_HASH_MB = 64
+# On a small host (a container can see far more cores than it may use), cap
+# these with ENGINE_THREADS / ENGINE_HASH_MB / ENGINE_BULK_HASH_MB so the
+# engine processes fit in its memory.
+_CPUS = _env_int("ENGINE_THREADS", os.cpu_count() or 2)
+_SHARED_HASH_MB = _env_int("ENGINE_HASH_MB", 256)
+_BULK_HASH_MB = _env_int("ENGINE_BULK_HASH_MB", 64)
 
 # One long-lived engine process serves review/grade requests, guarded by a
 # lock (SimpleEngine is not safe for concurrent use). Respawned if it dies,

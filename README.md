@@ -7,6 +7,15 @@ personalized tips — inspired by [Aimchess](https://aimchess.com).
 No account, API key, or login required: it uses the free, read-only
 [chess.com public data API](https://www.chess.com/news/view/published-data-api).
 
+## Try it live
+
+The app is hosted at **<https://chess-stats-3uxs.onrender.com>**. Enter any
+chess.com username and click **Analyze**.
+
+It runs on Render's free tier, so the first visit after a quiet spell can take
+about a minute while the server wakes up, and engine analysis uses lighter
+settings than a local run (see [Free hosting on Render](#free-hosting-on-render)).
+
 ## Skills measured
 
 Like Aimchess, it scores six areas (0–100):

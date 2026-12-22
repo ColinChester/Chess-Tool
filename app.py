@@ -35,11 +35,6 @@ from chessstats.practice import DRILLS, GUIDE
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
 
-# How many recent games to pre-warm with the engine in the background.
-WARM_THRESHOLD = 40
-ENGINE_DEPTH = 12
-REVIEW_DEPTH = 14
-
 app = FastAPI(title="Chess Stats", version=__version__)
 log = logging.getLogger("chessstats.app")
 client = ChessComClient()
@@ -50,6 +45,13 @@ def _env_int(name: str, default: int) -> int:
         return max(1, int(os.environ.get(name, default)))
     except ValueError:
         return default
+
+
+# How many recent games to pre-warm with the engine in the background, and the
+# Stockfish search depths. Lower them on a small host (see render.yaml).
+WARM_THRESHOLD = _env_int("WARM_THRESHOLD", 40)
+ENGINE_DEPTH = min(20, max(6, _env_int("ENGINE_DEPTH", 12)))
+REVIEW_DEPTH = min(20, max(8, _env_int("REVIEW_DEPTH", 14)))
 
 
 # Per-client request budgets (see chessstats/ratelimit.py), so one visitor

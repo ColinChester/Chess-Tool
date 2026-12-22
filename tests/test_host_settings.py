@@ -1,0 +1,26 @@
+"""Engine and depth settings can be lowered from the environment, so the app
+fits a small host such as Render's free instance (see render.yaml)."""
+from pathlib import Path
+
+import chessstats.engine as engine_mod
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_engine_env_int_parsing(monkeypatch):
+    monkeypatch.setenv("X_TEST", "3")
+    assert engine_mod._env_int("X_TEST", 9) == 3
+    monkeypatch.setenv("X_TEST", "0")
+    assert engine_mod._env_int("X_TEST", 9) == 1        # never below 1
+    monkeypatch.setenv("X_TEST", "lots")
+    assert engine_mod._env_int("X_TEST", 9) == 9        # bad value -> default
+    monkeypatch.delenv("X_TEST")
+    assert engine_mod._env_int("X_TEST", 9) == 9
+
+
+def test_render_blueprint_uses_the_free_plan_and_small_engine_settings():
+    text = (ROOT / "render.yaml").read_text()
+    for line in ("runtime: docker", "plan: free", "healthCheckPath: /",
+                 "key: CHESSCOM_CONTACT", "key: ENGINE_THREADS",
+                 "key: RATE_LIMIT_TRUSTED_PROXIES"):
+        assert line in text

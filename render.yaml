@@ -1,0 +1,39 @@
+# Render Blueprint: deploys the Docker image on Render's free web service.
+# In the Render dashboard choose New > Blueprint and pick this repository.
+#
+# The free instance is small (0.1 CPU, 512 MB RAM at the time of writing), so
+# the engine settings below keep Stockfish within its memory and keep reviews
+# reasonably quick at the cost of shallower analysis. It also sleeps after
+# 15 minutes without visitors and has no lasting disk: the engine cache and
+# player profiles (focus habit, mistake deck) are lost whenever it restarts.
+services:
+  - type: web
+    name: chess-stats
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      # Email or URL sent to chess.com in the User-Agent; Render asks for it
+      # when the Blueprint is first created.
+      - key: CHESSCOM_CONTACT
+        sync: false
+      # Render's proxy sits in front of the app; count the visitor it reports.
+      - key: RATE_LIMIT_TRUSTED_PROXIES
+        value: "1"
+      # Fit Stockfish into the free instance.
+      - key: ENGINE_THREADS
+        value: "1"
+      - key: ENGINE_HASH_MB
+        value: "32"
+      - key: ENGINE_BULK_HASH_MB
+        value: "16"
+      - key: ENGINE_DEPTH
+        value: "8"
+      - key: REVIEW_DEPTH
+        value: "10"
+      - key: WARM_THRESHOLD
+        value: "10"
+      - key: DEEP_JOB_WORKERS
+        value: "1"

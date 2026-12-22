@@ -198,6 +198,22 @@ them across restarts and rebuilds:
 docker run -p 8000:8000 -v chess-stats-cache:/app/.cache chess-stats
 ```
 
+### Free hosting on Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ColinChester/Chess-Tool)
+
+`render.yaml` is a Render Blueprint for its free web service: in the Render
+dashboard choose **New > Blueprint** and pick this repository (or use the
+button above). Render asks for `CHESSCOM_CONTACT` once, builds the Docker
+image, and redeploys on every push to `main`.
+
+The free instance is small, so the Blueprint lowers the engine settings below
+(one Stockfish thread, small hash tables, depth 8 for reports and 10 for
+reviews, 10 games pre-warmed). It also sleeps after 15 minutes without
+visitors, so the first visit after a quiet spell waits about a minute, and it
+has no lasting disk: the engine cache and player profiles start fresh after
+every restart.
+
 ### Configuration for public hosting
 
 | Variable | Default | What it does |
@@ -207,6 +223,10 @@ docker run -p 8000:8000 -v chess-stats-cache:/app/.cache chess-stats
 | `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
 | `DEEP_JOB_WORKERS` | `1` | Deep (Stockfish) report jobs that may run at once; extra jobs queue. |
 | `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history, mistake deck). `off` disables profiles: nothing is stored. |
+| `ENGINE_THREADS` | number of CPUs | Threads for the review/grading engine; bulk analysis runs one fewer single-threaded process. Lower it on a small host. |
+| `ENGINE_HASH_MB` / `ENGINE_BULK_HASH_MB` | `256` / `64` | Stockfish hash table size (MB) for the review/grading engine and for each bulk process. |
+| `ENGINE_DEPTH` / `REVIEW_DEPTH` | `12` / `14` | Search depth for report analysis and for move-by-move reviews and grading. |
+| `WARM_THRESHOLD` | `40` | Recent games analysed in the background (and in a Deep report). |
 | `RATE_LIMIT_REPORT` | `10` | Reports (`/api/report`) each visitor may request per minute. Reports call chess.com and start background engine work. |
 | `RATE_LIMIT_ENGINE` | `30` | Stockfish calls (review, drill grading, Board moves, trainer answers) per visitor per minute. |
 | `RATE_LIMIT_API` | `240` | Other API calls per visitor per minute, including the page's progress polling. |

@@ -735,23 +735,28 @@ function renderGames(games) {
 let statusTimer = null;
 function startStatusPolling() {
   if (statusTimer) clearInterval(statusTimer);
+  const stop = () => { clearInterval(timer); statusTimer = null; };
   const poll = async () => {
     try {
       const r = await fetch("/api/engine-status?username=" + encodeURIComponent(CURRENT_USER));
       const s = await r.json();
+      if (timer !== statusTimer) return;   // stopped, or a newer report took over
       const badge = $("warmbadge");
+      // No run is coming (skipped, interrupted, or no Stockfish). The next
+      // report starts polling again.
+      if (s.state === "idle" || s.state === "unavailable") stop();
       if (!s.available) { badge.classList.add("hidden"); return; }
       badge.classList.remove("hidden");
       if (s.cached >= s.total && s.total > 0) {
         badge.innerHTML = `✅ Deep engine analysis ready for all <b>${esc(s.total)}</b> recent games — tick “Deep (Stockfish)” and re-run for full engine metrics.`;
-        if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
+        stop();
       } else {
         badge.innerHTML = `⚙ Analyzing games in the background… <b>${esc(s.cached)}/${esc(s.total)}</b> ready`;
       }
     } catch (e) { /* ignore */ }
   };
+  const timer = statusTimer = setInterval(poll, 4000);
   poll();
-  statusTimer = setInterval(poll, 4000);
 }
 
 /* ===================== shared board ===================== */

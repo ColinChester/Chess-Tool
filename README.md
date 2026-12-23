@@ -60,7 +60,9 @@ you with your own past, never with other players. See
 
 Click any skill card (or the Record card) to open an in-depth breakdown — modeled
 on the Aimchess report sections — with a chart, an **Interpretation** (✅/🔥/⚠️
-callouts), and **How to improve** steps:
+callouts), and **How to improve** steps. A panel with nothing to chart leaves the
+chart out, and if Chart.js can't be loaded the whole report still works, with a
+short note where each chart would be:
 
 - **Win Rate** — win/draw/loss split for White, Black, and overall.
 - **Openings** — average engine score after move 15 (overall + per colour,

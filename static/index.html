@@ -80,13 +80,13 @@
       <div class="grid2">
         <div class="card">
           <h3>Skill profile</h3>
-          <div class="chartbox radarbox"><canvas id="radar"></canvas></div>
+          <div class="chartbox radarbox"><canvas id="radar"></canvas><p id="radarNote" class="chartnote hidden"></p></div>
         </div>
         <div class="card clickable statcol" id="recordCard" title="Win rate breakdown">
           <h3>Record <span class="hintsm">— click for win-rate detail ›</span></h3>
           <div id="record" class="record"></div>
           <h3 class="mt">Rating trend</h3>
-          <div class="chartbox ratingbox"><canvas id="rating"></canvas></div>
+          <div class="chartbox ratingbox"><canvas id="rating"></canvas><p id="ratingNote" class="chartnote hidden"></p></div>
         </div>
       </div>
 
@@ -276,7 +276,7 @@
         <button id="modalClose" class="modalclose" aria-label="Close">×</button>
         <h2 id="modalTitle"></h2>
         <div class="modalgrid">
-          <div class="modalchart"><canvas id="modalCanvas"></canvas><div id="modalExtra"></div></div>
+          <div class="modalchart"><canvas id="modalCanvas"></canvas><p id="modalCanvasNote" class="chartnote hidden"></p><div id="modalExtra"></div></div>
           <div class="modalside">
             <h4 id="modalInterpH">Interpretation</h4>
             <div id="modalInterp"></div>

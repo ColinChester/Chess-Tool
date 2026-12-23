@@ -104,6 +104,7 @@ async function runReport() {
   if ($("engine").checked) params.set("engine", "true");
 
   stopDeepPolling();
+  stopStatusPolling();
   const runId = ++REPORT_RUN;
   show("loading");
   $("loadtext").textContent = "Fetching and analyzing games…";
@@ -237,7 +238,7 @@ function fmtStat(skill) {
   const s = skill.stats;
   switch (skill.key) {
     case "time_management":
-      if (!s.games_analyzed) return "No timed games.";
+      if (!s.games_analyzed) return s.note || "";
       return `${s.lost_on_time_pct}% lost on time · ${s.time_scramble_games_pct}% reached time scramble` +
         (s.avg_seconds_per_move != null ? ` · ${s.avg_seconds_per_move}s avg/move` : "");
     case "openings":
@@ -259,6 +260,20 @@ function fmtStat(skill) {
         `${s.quick_wins} quick wins / ${s.quick_losses} quick losses`;
     default:
       return "";
+  }
+}
+
+// False when a skill's score is only a stand-in (50) because no games fed it.
+function skillHasData(skill) {
+  const s = skill.stats || {};
+  switch (skill.key) {
+    case "time_management": return !!s.games_analyzed;
+    case "endgames": return !!s.games_reached_endgame;
+    case "advantage_capitalization":
+    case "resourcefulness": return !!s.qualifying_games;
+    case "tactics":
+      return s.blunders_per_game != null || s.avg_accuracy != null || !!(s.quick_wins || s.quick_losses);
+    default: return true;
   }
 }
 
@@ -358,10 +373,30 @@ function renderFocus(f) {
 }
 
 /* ---- charts ---- */
+// Hide a canvas, with a short note in its place (if it has room for one).
+function hideChart(canvas, note = "") {
+  canvas.style.display = "none";
+  const el = $(canvas.id + "Note");
+  if (!el) return;
+  el.textContent = note;
+  el.classList.toggle("hidden", !note);
+}
+
+// Draw a chart, or say it's missing when Chart.js (an outside script) didn't load.
+function makeChart(canvas, config) {
+  if (!window.Chart) {
+    hideChart(canvas, "Chart unavailable: the chart library didn't load.");
+    return null;
+  }
+  hideChart(canvas);              // clears an earlier note
+  canvas.style.display = "";
+  return new Chart(canvas, config);
+}
+
 function drawGauge(score) {
   const ctx = $("overallGauge");
   if (gaugeChart) gaugeChart.destroy();
-  gaugeChart = new Chart(ctx, {
+  gaugeChart = makeChart(ctx, {
     type: "doughnut",
     data: {
       datasets: [{
@@ -377,7 +412,7 @@ function drawGauge(score) {
 function renderRadar(skills) {
   const ctx = $("radar");
   if (radarChart) radarChart.destroy();
-  radarChart = new Chart(ctx, {
+  radarChart = makeChart(ctx, {
     type: "radar",
     data: {
       labels: skills.map((s) => s.label),
@@ -413,7 +448,7 @@ function renderRating(series) {
   const grad = ctx.getContext("2d").createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, "rgba(110,168,255,.28)");
   grad.addColorStop(1, "rgba(110,168,255,0)");
-  ratingChart = new Chart(ctx, {
+  ratingChart = makeChart(ctx, {
     type: "line",
     data: {
       labels: series.map((_, i) => i),
@@ -459,13 +494,12 @@ function openDetail(key) {
   if (detailChart) { detailChart.destroy(); detailChart = null; }
   const canvas = $("modalCanvas");
 
+  hideChart(canvas);              // the panel's renderer shows it if there's data
   if (d.engine_required) {
-    canvas.style.display = "none";
     $("modalExtra").innerHTML = `<div class="engineprompt">🔬 This breakdown needs the
       <b>engine pass</b>. Tick <b>“Deep (Stockfish)”</b> at the top and re-run Analyze to
       see real per-move numbers here.</div>`;
   } else {
-    canvas.style.display = "";
     (DETAIL_RENDER[key] || (() => {}))(d, canvas);
   }
 
@@ -484,7 +518,7 @@ function openTip(i) {
   if (!t) return;
   $("modalTitle").textContent = `${t.skill} — how to improve`;
   if (detailChart) { detailChart.destroy(); detailChart = null; }
-  $("modalCanvas").style.display = "none";
+  hideChart($("modalCanvas"));
   $("modalExtra").innerHTML = `
     <div class="tiphead">
       <span class="tippri ${esc(t.priority)}">${esc(t.priority)} priority</span>
@@ -500,7 +534,7 @@ function openTip(i) {
 }
 
 function mkChart(canvas, config) {
-  detailChart = new Chart(canvas, config);
+  detailChart = makeChart(canvas, config);
 }
 
 // Right-side content for the Openings panel: targeted per-opening tips + verdicts.
@@ -556,7 +590,8 @@ const DETAIL_RENDER = {
 
   openings(d, canvas) {
     const m = d.move15;
-    mkChart(canvas, {
+    // No evaluated game reached move 15: nothing to draw, only the lists below.
+    if (m.both != null) mkChart(canvas, {
       type: "bar",
       data: {
         labels: ["Both", "White", "Black"],
@@ -630,6 +665,10 @@ const DETAIL_RENDER = {
 
   time_management(d, canvas) {
     const p = d.phases || {};
+    if (!p.opening && !p.middlegame && !p.endgame) {
+      hideChart(canvas, "No clock data to chart.");
+      return;
+    }
     mkChart(canvas, {
       type: "bar",
       data: {
@@ -732,26 +771,66 @@ function renderGames(games) {
   draw();
 }
 
+// Background (pre-warming) progress. Asks only while a run is queued or running.
+const STATUS_POLL_MS = 4000;
+const STATUS_IDLE_LIMIT = 3;     // "nothing running" answers in a row before stopping: a run
+                                 // may not have started yet when the report appears
+const STATUS_ERROR_LIMIT = 15;   // failed checks in a row (about a minute)
 let statusTimer = null;
+let STATUS_RUN = 0;              // bumped to drop replies meant for an earlier report
+
+function stopStatusPolling() {
+  STATUS_RUN++;
+  if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+  $("warmbadge").classList.add("hidden");
+}
+
+// What a status reply means: "ready", "active" (queued or running), "idle" or
+// "unavailable" (no engine). Servers without `state` only say `warming`.
+function statusPhase(s) {
+  if (s.state === "unavailable" || (!s.state && !s.available)) return "unavailable";
+  if (s.state === "ready" || (s.total > 0 && s.cached >= s.total)) return "ready";
+  if (s.state ? s.state === "queued" || s.state === "running" : s.warming) return "active";
+  return "idle";
+}
+
 function startStatusPolling() {
-  if (statusTimer) clearInterval(statusTimer);
+  stopStatusPolling();
+  const run = STATUS_RUN, username = CURRENT_USER;
+  let idle = 0, errors = 0;
   const poll = async () => {
+    statusTimer = null;
+    let phase = null;
     try {
-      const r = await fetch("/api/engine-status?username=" + encodeURIComponent(CURRENT_USER));
+      const r = await fetch("/api/engine-status?username=" + encodeURIComponent(username));
       const s = await r.json();
-      const badge = $("warmbadge");
-      if (!s.available) { badge.classList.add("hidden"); return; }
-      badge.classList.remove("hidden");
-      if (s.cached >= s.total && s.total > 0) {
-        badge.innerHTML = `✅ Deep engine analysis ready for all <b>${esc(s.total)}</b> recent games — tick “Deep (Stockfish)” and re-run for full engine metrics.`;
-        if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
-      } else {
-        badge.innerHTML = `⚙ Analyzing games in the background… <b>${esc(s.cached)}/${esc(s.total)}</b> ready`;
-      }
-    } catch (e) { /* ignore */ }
+      if (run !== STATUS_RUN) return;
+      if (r.ok) { phase = statusPhase(s); showWarmProgress(s, phase); }
+    } catch (e) {
+      if (run !== STATUS_RUN) return;   // network blip: keep trying for a while
+    }
+    if (phase === "ready" || phase === "unavailable") return;
+    errors = phase === null ? errors + 1 : 0;
+    if (phase === "idle") idle++;
+    else if (phase === "active") idle = 0;
+    if (idle >= STATUS_IDLE_LIMIT || errors >= STATUS_ERROR_LIMIT) {
+      $("warmbadge").classList.add("hidden");
+      return;
+    }
+    statusTimer = setTimeout(poll, STATUS_POLL_MS);
   };
   poll();
-  statusTimer = setInterval(poll, 4000);
+}
+
+function showWarmProgress(s, phase) {
+  const badge = $("warmbadge");
+  // A queued run has no progress to show yet.
+  const visible = phase === "ready" || (phase === "active" && s.state !== "queued");
+  badge.classList.toggle("hidden", !visible);
+  if (!visible) return;
+  badge.innerHTML = phase === "ready"
+    ? `✅ Deep engine analysis ready for all <b>${esc(s.total)}</b> recent games — tick “Deep (Stockfish)” and re-run for full engine metrics.`
+    : `⚙ Analyzing games in the background… <b>${esc(s.cached)}/${esc(s.total)}</b> ready`;
 }
 
 /* ===================== shared board ===================== */
@@ -1386,7 +1465,7 @@ function renderGuide(guide) {
 function renderPersonal() {
   const box = $("practicePersonal");
   if (!LAST_REPORT || !LAST_REPORT.skills) { box.innerHTML = ""; return; }
-  const scored = LAST_REPORT.skills.filter((s) => typeof s.score === "number");
+  const scored = LAST_REPORT.skills.filter((s) => typeof s.score === "number" && skillHasData(s));
   const weak = scored.slice().sort((a, b) => a.score - b.score)[0];
   const op = LAST_REPORT.skills.find((s) => s.key === "openings");
   const worst = op && op.stats && op.stats.worst_opening;

@@ -24,6 +24,7 @@ from chessstats import __version__
 from chessstats import profile as player_profile
 from chessstats import ratelimit
 from chessstats.analysis import analyze
+from chessstats.bulk import BulkQueue
 from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
 from chessstats.details import build_details, enrich_tips
@@ -40,9 +41,9 @@ log = logging.getLogger("chessstats.app")
 client = ChessComClient()
 
 
-def _env_int(name: str, default: int) -> int:
+def _env_int(name: str, default: int, lo: int = 1) -> int:
     try:
-        return max(1, int(os.environ.get(name, default)))
+        return max(lo, int(os.environ.get(name, default)))
     except ValueError:
         return default
 
@@ -52,6 +53,16 @@ def _env_int(name: str, default: int) -> int:
 WARM_THRESHOLD = _env_int("WARM_THRESHOLD", 40)
 ENGINE_DEPTH = min(20, max(6, _env_int("ENGINE_DEPTH", 12)))
 REVIEW_DEPTH = min(20, max(8, _env_int("REVIEW_DEPTH", 14)))
+# Deepest search a request may ask for with ?depth=.
+MAX_DEPTH = min(20, max(8, _env_int("MAX_DEPTH", 20)))
+
+
+def _search_depth(requested: Optional[int], default: int) -> int:
+    """The depth to search: what the caller asked for, else `default`, and
+    never more than MAX_DEPTH. Clamped rather than rejected, so a link or
+    script written for one server also works on a smaller one; responses say
+    which depth was used."""
+    return min(default if requested is None else requested, MAX_DEPTH)
 
 
 # Per-client request budgets (see chessstats/ratelimit.py), so one visitor
@@ -81,8 +92,10 @@ async def rate_limit(request, call_next):
 # bound as more usernames are looked up. Least recently used entries go first.
 REPORT_CACHE_MAX = _env_int("REPORT_CACHE_MAX", 100)
 GAMES_CACHE_MAX = _env_int("GAMES_CACHE_MAX", 50)
-# How many Deep (Stockfish) report jobs may run at once; extra jobs queue.
+# How many bulk engine jobs (Deep reports and warm runs together) may run at
+# once. Extra Deep jobs queue; at most WARM_QUEUE_MAX warm runs wait behind them.
 DEEP_JOB_WORKERS = _env_int("DEEP_JOB_WORKERS", 1)
+WARM_QUEUE_MAX = _env_int("WARM_QUEUE_MAX", 4, lo=0)
 
 # Finished reports, so repeated dashboard loads don't re-hit the API.
 _CACHE: BoundedTTLCache[dict] = BoundedTTLCache(REPORT_CACHE_MAX, ttl=600)
@@ -94,36 +107,49 @@ _GAMES: BoundedTTLCache[tuple] = BoundedTTLCache(GAMES_CACHE_MAX, ttl=1800)
 # Background Deep report jobs, keyed by job id. Value: a status dict.
 _JOBS: BoundedTTLCache[dict] = BoundedTTLCache(REPORT_CACHE_MAX, ttl=1800)
 _JOBS_LOCK = threading.Lock()
-_DEEP_SLOTS = threading.BoundedSemaphore(DEEP_JOB_WORKERS)
+_BULK = BulkQueue(slots=DEEP_JOB_WORKERS, max_waiting_warm=WARM_QUEUE_MAX)
 
-# Background pre-warming bookkeeping.
+# Background pre-warming: username -> "queued" or "running".
 _WARM_LOCK = threading.Lock()
-_WARMING: set[str] = set()
+_WARMING: Dict[str, str] = {}
 
 
 def _warm_async(username: str, parsed: List[ParsedGame]) -> None:
     """Fill the engine cache for a user's recent games in a background thread,
-    regardless of whether the deep pass was requested. Cheap if already cached."""
+    regardless of whether the deep pass was requested. Cheap if already cached.
+
+    Only an optimisation, so it's skipped when too many runs are waiting, and
+    a run stops after the game in progress when a Deep job needs its slot."""
     if EngineAnalyzer.create() is None:
         return
     uname = username.lower()
     with _WARM_LOCK:
         if uname in _WARMING:
             return
-        _WARMING.add(uname)
+        _WARMING[uname] = "queued"
+
+    def forget():
+        with _WARM_LOCK:
+            _WARMING.pop(uname, None)
 
     def run():
+        with _WARM_LOCK:
+            _WARMING[uname] = "running"
         try:
             analyzer = EngineAnalyzer.create(depth=ENGINE_DEPTH, max_games=WARM_THRESHOLD)
             if analyzer is not None:
-                analyzer.analyze(parsed)
+                analyzer.analyze(parsed, should_stop=_BULK.deep_waiting)
         except Exception:
-            pass
+            log.exception("Background warm run failed")
         finally:
-            with _WARM_LOCK:
-                _WARMING.discard(uname)
+            forget()
 
-    threading.Thread(target=run, daemon=True).start()
+    try:
+        accepted = _BULK.submit_warm(run)
+    except RuntimeError:        # no thread available
+        accepted = False
+    if not accepted:
+        forget()
 
 
 _ASSET_RE = re.compile(r'(/static/([\w.-]+\.(?:css|js)))(\?v=[\w.-]*)?"')
@@ -291,19 +317,22 @@ def _start_deep_job(cache_key: str, analyzer: EngineAnalyzer, ctx: dict) -> dict
         _JOBS.set(job_id, job)
 
     def run():
-        with _DEEP_SLOTS:
-            job["status"] = "running"
-            try:
-                evals = analyzer.analyze(ctx["parsed"])
-                result = _build_report(ctx, evals, time.time())
-                _CACHE.set(cache_key, result)
-                job["result"] = result
-                job["status"] = "done"
-            except Exception as e:
-                job["error"] = f"Deep analysis failed: {e}"
-                job["status"] = "error"
+        job["status"] = "running"
+        try:
+            evals = analyzer.analyze(ctx["parsed"])
+            result = _build_report(ctx, evals, time.time())
+            _CACHE.set(cache_key, result)
+            job["result"] = result
+            job["status"] = "done"
+        except Exception as e:
+            job["error"] = f"Deep analysis failed: {e}"
+            job["status"] = "error"
 
-    threading.Thread(target=run, daemon=True).start()
+    try:
+        _BULK.submit_deep(run)
+    except RuntimeError as e:   # no thread available
+        job["error"] = f"Deep analysis failed: {e}"
+        job["status"] = "error"
     return job
 
 
@@ -350,24 +379,36 @@ def _games_list(parsed: List[ParsedGame]) -> List[dict]:
 
 @app.get("/api/engine-status")
 def engine_status(username: str = Query(..., min_length=1)):
-    """How many of the user's recent games are already engine-analyzed (cached)."""
+    """How many of the user's recent games are already engine-analyzed (cached).
+
+    `state` is "unavailable" (no Stockfish), "ready" (every game cached),
+    "running", "queued", or "idle" (nothing is going to happen: the run was
+    skipped, interrupted or failed, or the user is unknown).
+
+    The page shows "Analyzing games in the background" whenever `available` is
+    true and games are missing, so `available` is only true when there is
+    progress to show: "running" or "ready"."""
     uname = username.strip().lstrip("@").lower()
     entry = _GAMES.get(uname)
     analyzer = EngineAnalyzer.create(depth=ENGINE_DEPTH, max_games=WARM_THRESHOLD)
-    if not entry or analyzer is None:
-        return {"available": analyzer is not None, "total": 0, "cached": 0,
-                "warming": uname in _WARMING}
-    parsed = entry[1][:WARM_THRESHOLD]
+    # Read before counting, so a run that ends in between can't look idle
+    # while its last games are missing from the count.
+    state = _WARMING.get(uname, "idle")
+    parsed = entry[1][:WARM_THRESHOLD] if entry and analyzer else []
     cached = sum(1 for g in parsed if analyzer._cache_path(g).exists())
-    return {"available": True, "total": len(parsed), "cached": cached,
-            "warming": uname in _WARMING}
+    if analyzer is None:
+        state = "unavailable"
+    elif parsed and cached == len(parsed):
+        state = "ready"
+    return {"available": state in ("running", "ready"), "state": state,
+            "warming": state == "running", "total": len(parsed), "cached": cached}
 
 
 @app.get("/api/review")
 def review(
     username: str = Query(..., min_length=1),
     uuid: str = Query(..., min_length=1),
-    depth: int = Query(REVIEW_DEPTH, ge=8, le=20),
+    depth: Optional[int] = Query(None, ge=8, le=20),
     focus: Optional[str] = Query(None, max_length=40,
                                  description="cause key of the player's focus habit"),
 ):
@@ -399,7 +440,8 @@ def review(
     pg = parse_game(raw, uname)
     if pg is None:
         raise HTTPException(status_code=422, detail="Could not parse that game.")
-    review = analyzer.review_game(pg, depth=depth, focus_cause=focus)
+    review = analyzer.review_game(pg, depth=_search_depth(depth, REVIEW_DEPTH),
+                                  focus_cause=focus)
     review["white"] = raw.get("white", {})
     review["black"] = raw.get("black", {})
     review["time_class"] = raw.get("time_class")
@@ -420,7 +462,7 @@ def practice():
 def practice_grade(
     fen: str = Query(..., min_length=10),
     move: str = Query(..., min_length=4, max_length=5, description="UCI, e.g. e2e4"),
-    depth: int = Query(REVIEW_DEPTH, ge=8, le=20),
+    depth: Optional[int] = Query(None, ge=8, le=20),
     beginner: bool = Query(False, description="describe evals in words, not numbers"),
 ):
     """Grade a single move the player chose in a practice position."""
@@ -428,6 +470,7 @@ def practice_grade(
     if analyzer is None:
         raise HTTPException(status_code=503,
                             detail="Stockfish is not installed; drills are unavailable.")
+    depth = _search_depth(depth, REVIEW_DEPTH)
     result = analyzer.grade_move(fen, move, depth=depth, beginner=beginner)
     if result.get("error"):
         if result.get("engine_failed"):
@@ -437,6 +480,7 @@ def practice_grade(
         else:
             code = 400
         raise HTTPException(status_code=code, detail=result["error"])
+    result["depth"] = depth
     return result
 
 
@@ -496,7 +540,8 @@ def trainer_answer(body: TrainerAnswer):
     out = {"played_san": board.san(mv), "best_san": card["best_san"],
            "best_uci": card["best_uci"], "what": card["what"], "graded_by": "answer"}
     analyzer = EngineAnalyzer.create()
-    graded = analyzer.grade_move(card["fen"], mv.uci(), depth=REVIEW_DEPTH) if analyzer else None
+    graded = analyzer.grade_move(card["fen"], mv.uci(),
+                                 depth=_search_depth(None, REVIEW_DEPTH)) if analyzer else None
     if graded and not graded.get("error"):
         correct = graded["cls"] in GOOD_CLASSES
         out.update(cls=graded["cls"], comment=graded["comment"], coach=graded["coach"],
@@ -566,7 +611,7 @@ def board_legal(fen: str = Query(..., min_length=10)):
 def board_move(
     fen: str = Query(..., min_length=10),
     move: str = Query(..., min_length=4, max_length=5, description="UCI, e.g. e2e4"),
-    depth: int = Query(12, ge=8, le=20),
+    depth: Optional[int] = Query(None, ge=8, le=20),
 ):
     """Play a move on the sandbox board: apply it server-side (so castling,
     en passant and promotion stay correct) and have Stockfish grade it."""
@@ -607,9 +652,11 @@ def board_move(
     # (a game-ending move needs no grade, and engines can't search a finished game).
     analyzer = EngineAnalyzer.create()
     if analyzer is not None and out["game_over"] is None:
+        # The board answers every move, so it searches no deeper than a review.
+        depth = _search_depth(depth, min(12, REVIEW_DEPTH))
         result = analyzer.grade_move(fen, mv.uci(), depth=depth)
         if not result.get("error"):
-            out.update(result)
+            out.update(result, depth=depth)
             out["graded"] = True
     return out
 

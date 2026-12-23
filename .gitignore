@@ -9,3 +9,10 @@ venv/
 
 # Local Claude settings
 .claude/settings.local.json
+.claude/settings.json
+
+# macOS
+.DS_Store
+
+# Browser-test screenshots (regenerated locally)
+tests/screenshots/

@@ -1,6 +1,9 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (v) =>
+  v === null || v === undefined ? "" : String(v).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
 let radarChart, ratingChart, gaugeChart;
 
 // Mirrors the tokens in style.css (:root) so charts match the page.
@@ -151,7 +154,7 @@ function showDeepProgress(s) {
   badge.classList.remove("hidden", "err");
   badge.innerHTML = s.status === "queued"
     ? `⏳ Deep (Stockfish) analysis is queued behind other requests… showing the quick report for now.`
-    : `⚙ Running Deep (Stockfish) analysis… <b>${s.cached}/${s.total}</b> games done. The report will update when it finishes.`;
+    : `⚙ Running Deep (Stockfish) analysis… <b>${esc(s.cached)}/${esc(s.total)}</b> games done. The report will update when it finishes.`;
 }
 
 function startDeepPolling(initial, runId) {
@@ -212,11 +215,11 @@ function render(d) {
 
 function renderPlayer(p, overall) {
   $("avatar").src = p.avatar || avatarFallback(p.name || p.username);
-  const title = p.title ? `<span style="color:var(--accent)">${p.title}</span> ` : "";
-  $("pname").innerHTML = title + (p.name ? `${p.name} ` : "") + `<small style="color:var(--muted)">@${p.username}</small>`;
+  const title = p.title ? `<span style="color:var(--accent)">${esc(p.title)}</span> ` : "";
+  $("pname").innerHTML = title + (p.name ? `${esc(p.name)} ` : "") + `<small style="color:var(--muted)">@${esc(p.username)}</small>`;
   const r = p.ratings || {};
   $("pratings").innerHTML = Object.entries(r)
-    .map(([k, v]) => v.rating ? `<span class="rchip"><span class="rk">${k}</span><b>${v.rating}</b>${v.best ? `<small>best ${v.best}</small>` : ""}</span>` : "")
+    .map(([k, v]) => v.rating ? `<span class="rchip"><span class="rk">${esc(k)}</span><b>${esc(v.rating)}</b>${v.best ? `<small>best ${esc(v.best)}</small>` : ""}</span>` : "")
     .filter(Boolean).join("") || "<span>No published ratings</span>";
   drawGauge(overall);
   $("overallScore").textContent = Math.round(overall);
@@ -224,10 +227,10 @@ function renderPlayer(p, overall) {
 
 function renderRecord(o) {
   $("record").innerHTML = `
-    <div class="recordpill w"><span class="n">${o.wins}</span><span class="l">Wins</span></div>
-    <div class="recordpill d"><span class="n">${o.draws}</span><span class="l">Draws</span></div>
-    <div class="recordpill l"><span class="n">${o.losses}</span><span class="l">Losses</span></div>
-    <div class="recordpill"><span class="n">${o.score_pct}%</span><span class="l">Score</span></div>`;
+    <div class="recordpill w"><span class="n">${esc(o.wins)}</span><span class="l">Wins</span></div>
+    <div class="recordpill d"><span class="n">${esc(o.draws)}</span><span class="l">Draws</span></div>
+    <div class="recordpill l"><span class="n">${esc(o.losses)}</span><span class="l">Losses</span></div>
+    <div class="recordpill"><span class="n">${esc(o.score_pct)}%</span><span class="l">Score</span></div>`;
 }
 
 function fmtStat(skill) {
@@ -262,17 +265,18 @@ function fmtStat(skill) {
 function renderSkills(skills) {
   $("skills").innerHTML = skills.map((sk) => {
     const c = scoreColor(sk.score);
-    return `<div class="skill" data-key="${sk.key}" style="--c:${c}">
+    const pct = Math.max(0, Math.min(100, Number(sk.score) || 0));
+    return `<div class="skill" data-key="${esc(sk.key)}" style="--c:${c}">
       <div class="top">
-        <span class="name">${sk.label}</span>
-        <span class="conf ${sk.confidence}">${sk.confidence}</span>
+        <span class="name">${esc(sk.label)}</span>
+        <span class="conf ${esc(sk.confidence)}">${esc(sk.confidence)}</span>
       </div>
       <div class="top" style="margin-top:6px">
         <span class="score" style="color:${c}">${Math.round(sk.score)}</span>
         <span class="hintsm">details ›</span>
       </div>
-      <div class="bar"><span style="width:${sk.score}%;background:${c};color:${c}"></span></div>
-      <div class="detail">${fmtStat(sk)}</div>
+      <div class="bar"><span style="width:${pct}%;background:${c};color:${c}"></span></div>
+      <div class="detail">${esc(fmtStat(sk))}</div>
     </div>`;
   }).join("");
   document.querySelectorAll("#skills .skill").forEach((el) =>
@@ -292,10 +296,10 @@ function renderOpenings(op) {
     else if (worst && f.name === worst.name) badge = `<span class="opbadge worst">worst</span>`;
     const c = scoreColor(f.score_pct);
     return `<tr>
-      <td>${f.name} ${badge}</td>
-      <td>${f.games}</td>
-      <td style="color:${c}">${f.score_pct}%</td>
-      <td>${f.avg_accuracy != null ? f.avg_accuracy + "%" : "—"}</td>
+      <td>${esc(f.name)} ${badge}</td>
+      <td>${esc(f.games)}</td>
+      <td style="color:${c}">${esc(f.score_pct)}%</td>
+      <td>${f.avg_accuracy != null ? esc(f.avg_accuracy) + "%" : "—"}</td>
     </tr>`;
   }).join("");
   $("openings").innerHTML = `<table class="optable">
@@ -309,10 +313,10 @@ function renderTips(tips) {
   if (!TIPS.length) { $("tips").innerHTML = `<p style="color:var(--muted)">No tips.</p>`; return; }
   $("tips").innerHTML = TIPS.map((t, i) => `
     <div class="tip clickabletip" data-i="${i}">
-      <div class="tipdot ${t.priority}"></div>
+      <div class="tipdot ${esc(t.priority)}"></div>
       <div class="tipbody">
-        <div class="ts">${t.skill} <span class="hintsm">— how to improve ›</span></div>
-        <div class="tt">${t.text}</div>
+        <div class="ts">${esc(t.skill)} <span class="hintsm">— how to improve ›</span></div>
+        <div class="tt">${esc(t.text)}</div>
       </div>
     </div>`).join("");
   document.querySelectorAll("#tips .clickabletip").forEach((el) =>
@@ -335,18 +339,18 @@ function renderFocus(f) {
   const games = f.games_since_start;
   const current = f.current_per_game === null
     ? `<span class="fval muted">after ${Math.max(0, 3 - games)} more game${3 - games === 1 ? "" : "s"}</span>`
-    : `<span class="fval">${fmtRate(f.current_per_game)}</span>`;
-  const wins = (f.recent_wins || []).map((w) => `<li>${w}</li>`).join("");
+    : `<span class="fval">${esc(fmtRate(f.current_per_game))}</span>`;
+  const wins = (f.recent_wins || []).map((w) => `<li>${esc(w)}</li>`).join("");
   box.innerHTML = `<div class="focuscard">
       <div class="fhead">
         <span class="feyebrow">This week's focus</span>
-        <span class="fpill ${cls}">${pill}</span>
+        <span class="fpill ${esc(cls)}">${esc(pill)}</span>
       </div>
-      <div class="flabel">${f.label}</div>
-      <div class="fplan">${f.if_then}</div>
+      <div class="flabel">${esc(f.label)}</div>
+      <div class="fplan">${esc(f.if_then)}</div>
       <div class="fstats">
-        <div><span class="fval">${fmtRate(f.baseline_per_game)}</span><span class="fcap">per game when you started</span></div>
-        <div>${current}<span class="fcap">per game since${games ? ` (${games} game${games === 1 ? "" : "s"})` : ""}</span></div>
+        <div><span class="fval">${esc(fmtRate(f.baseline_per_game))}</span><span class="fcap">per game when you started</span></div>
+        <div>${current}<span class="fcap">per game since${games ? ` (${esc(games)} game${games === 1 ? "" : "s"})` : ""}</span></div>
       </div>
       ${wins ? `<ul class="fwins">${wins}</ul>` : ""}
     </div>`;
@@ -468,10 +472,10 @@ function openDetail(key) {
   $("modalInterp").innerHTML = (d.interpretation || []).map((c) => `
     <div class="callout">
       <span class="ico">${STATUS_ICON[c.status] || "•"}</span>
-      <div><div class="ctitle">${c.title}</div><div class="ctext">${c.text}</div></div>
+      <div><div class="ctitle">${esc(c.title)}</div><div class="ctext">${esc(c.text)}</div></div>
     </div>`).join("");
   if (key === "openings") $("modalInterp").innerHTML += openingsRightSide(d);
-  $("modalImprove").innerHTML = (d.how_to_improve || []).map((t) => `<li>${t}</li>`).join("");
+  $("modalImprove").innerHTML = (d.how_to_improve || []).map((t) => `<li>${esc(t)}</li>`).join("");
   $("modal").classList.remove("hidden");
 }
 
@@ -483,14 +487,14 @@ function openTip(i) {
   $("modalCanvas").style.display = "none";
   $("modalExtra").innerHTML = `
     <div class="tiphead">
-      <span class="tippri ${t.priority}">${t.priority} priority</span>
-      <div class="tipsummary">${t.text}</div>
+      <span class="tippri ${esc(t.priority)}">${esc(t.priority)} priority</span>
+      <div class="tipsummary">${esc(t.text)}</div>
     </div>`;
   $("modalInterpH").textContent = "Why this is worth your attention";
   $("modalInterp").innerHTML = (t.rationale || []).map((r) => `
-    <div class="callout"><span class="ico">•</span><div class="ctext">${r}</div></div>`).join("");
+    <div class="callout"><span class="ico">•</span><div class="ctext">${esc(r)}</div></div>`).join("");
   $("modalImproveH").textContent = "Concrete steps to improve";
-  $("modalImprove").innerHTML = (t.steps || []).map((s) => `<li>${s}</li>`).join("");
+  $("modalImprove").innerHTML = (t.steps || []).map((s) => `<li>${esc(s)}</li>`).join("");
   $("modal").classList.add("tipmode");
   $("modal").classList.remove("hidden");
 }
@@ -509,8 +513,8 @@ function openingsRightSide(d) {
       <div class="callout">
         <span class="ico">${t.color === "White" ? "♙" : "♟"}</span>
         <div>
-          <div class="ctitle">${t.color}: ${t.name} <span style="color:var(--muted);font-weight:400">· ${t.games} games · ${t.score_pct}% score</span></div>
-          <div class="ctext">${t.text}</div>
+          <div class="ctitle">${esc(t.color)}: ${esc(t.name)} <span style="color:var(--muted);font-weight:400">· ${esc(t.games)} games · ${esc(t.score_pct)}% score</span></div>
+          <div class="ctext">${esc(t.text)}</div>
         </div>
       </div>`).join("");
   }
@@ -520,7 +524,7 @@ function openingsRightSide(d) {
     html += pop.map((o) => `
       <div class="callout">
         <span class="ico">${STATUS_ICON[o.status] || "•"}</span>
-        <div><div class="ctitle">${o.name}</div><div class="ctext">${o.text}</div></div>
+        <div><div class="ctitle">${esc(o.name)}</div><div class="ctext">${esc(o.text)}</div></div>
       </div>`).join("");
   }
   return html;
@@ -572,14 +576,14 @@ const DETAIL_RENDER = {
     const oprow = (o) => `
       <div class="minirow">
         <div style="flex:1; min-width:0; padding-right:8px">
-          <div class="mtitle" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis">${o.name}</div>
+          <div class="mtitle" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis">${esc(o.name)}</div>
         </div>
         <span style="width:118px; flex:none; display:flex; height:15px; border-radius:5px; overflow:hidden; background:var(--panel2)">
-          <span style="width:${o.win}%;background:${COLORS.good}"></span>
-          <span style="width:${o.draw}%;background:#9aa3b0"></span>
-          <span style="width:${o.lose}%;background:${COLORS.bad}"></span>
+          <span style="width:${Number(o.win) || 0}%;background:${COLORS.good}"></span>
+          <span style="width:${Number(o.draw) || 0}%;background:#9aa3b0"></span>
+          <span style="width:${Number(o.lose) || 0}%;background:${COLORS.bad}"></span>
         </span>
-        <span class="mtext" style="width:34px; flex:none; text-align:right">${o.games}g</span>
+        <span class="mtext" style="width:34px; flex:none; text-align:right">${esc(o.games)}g</span>
       </div>`;
     const section = (title, rows) => rows && rows.length
       ? `<h4 class="mt">${title}</h4><div class="minilist">${rows.map(oprow).join("")}</div>`
@@ -616,12 +620,12 @@ const DETAIL_RENDER = {
     });
     const st = d.per_stage || {};
     const row = (name) => st[name]
-      ? `<div class="minirow"><span class="mtitle" style="width:110px;text-transform:capitalize">${name}</span>
-         <span class="mtext">${st[name].blunders} blunders · ${st[name].mistakes} mistakes · ${st[name].inaccuracies} inaccuracies</span></div>`
+      ? `<div class="minirow"><span class="mtitle" style="width:110px;text-transform:capitalize">${esc(name)}</span>
+         <span class="mtext">${esc(st[name].blunders)} blunders · ${esc(st[name].mistakes)} mistakes · ${esc(st[name].inaccuracies)} inaccuracies</span></div>`
       : "";
     $("modalExtra").innerHTML = `<h4 class="mt">Where your errors happen</h4>
       <div class="minilist">${row("opening")}${row("middlegame")}${row("endgame")}</div>
-      <div class="mtext" style="margin-top:8px">Average centipawn loss: <b>${d.user.avg_cpl}</b> (you) vs <b>${d.opponent.avg_cpl}</b> (opponents).</div>`;
+      <div class="mtext" style="margin-top:8px">Average centipawn loss: <b>${esc(d.user.avg_cpl)}</b> (you) vs <b>${esc(d.opponent.avg_cpl)}</b> (opponents).</div>`;
   },
 
   time_management(d, canvas) {
@@ -662,9 +666,13 @@ const DETAIL_RENDER = {
       const verb = nrow.type === "saved"
         ? `Saved a lost endgame (entered ${nrow.entry}) → ${nrow.result}`
         : `Threw a winning endgame (entered +${nrow.entry}) → ${nrow.result}`;
+      const href = /^https?:\/\//i.test(nrow.url || "") ? nrow.url : "";
+      const link = href
+        ? `<a href="${esc(href)}" target="_blank" rel="noopener" style="color:var(--accent2)">${esc(verb)}</a>`
+        : esc(verb);
       return `<div class="minirow"><span class="ico">${ico}</span>
-        <div><div class="mtitle">${nrow.opening || "Game"}</div>
-        <div class="mtext"><a href="${nrow.url}" target="_blank" style="color:var(--accent2)">${verb}</a></div></div></div>`;
+        <div><div class="mtitle">${esc(nrow.opening || "Game")}</div>
+        <div class="mtext">${link}</div></div></div>`;
     }).join("");
     if (notable) $("modalExtra").innerHTML = `<h4 class="mt">Notable endgames</h4><div class="minilist">${notable}</div>`;
   },
@@ -697,10 +705,10 @@ const GAMES_PAGE = 10;
 function renderGames(games) {
   const gameRow = (g) => `
     <div class="gamerow">
-      <span class="res ${g.result}">${g.result === "win" ? "W" : g.result === "draw" ? "½" : "L"}</span>
-      <span class="opn"><span class="colordot ${g.color}"></span>${g.opening_name}</span>
-      <span class="meta2">${g.time_class} · ${g.user_rating || "?"} vs ${g.opp_rating || "?"} · ${timeAgo(g.end_time)}</span>
-      <button data-uuid="${g.uuid}">Review ›</button>
+      <span class="res ${esc(g.result)}">${g.result === "win" ? "W" : g.result === "draw" ? "½" : "L"}</span>
+      <span class="opn"><span class="colordot ${esc(g.color)}"></span>${esc(g.opening_name)}</span>
+      <span class="meta2">${esc(g.time_class)} · ${esc(g.user_rating || "?")} vs ${esc(g.opp_rating || "?")} · ${esc(timeAgo(g.end_time))}</span>
+      <button data-uuid="${esc(g.uuid)}">Review ›</button>
     </div>`;
 
   const list = $("gameslist");
@@ -735,10 +743,10 @@ function startStatusPolling() {
       if (!s.available) { badge.classList.add("hidden"); return; }
       badge.classList.remove("hidden");
       if (s.cached >= s.total && s.total > 0) {
-        badge.innerHTML = `✅ Deep engine analysis ready for all <b>${s.total}</b> recent games — tick “Deep (Stockfish)” and re-run for full engine metrics.`;
+        badge.innerHTML = `✅ Deep engine analysis ready for all <b>${esc(s.total)}</b> recent games — tick “Deep (Stockfish)” and re-run for full engine metrics.`;
         if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
       } else {
-        badge.innerHTML = `⚙ Analyzing games in the background… <b>${s.cached}/${s.total}</b> ready`;
+        badge.innerHTML = `⚙ Analyzing games in the background… <b>${esc(s.cached)}/${esc(s.total)}</b> ready`;
       }
     } catch (e) { /* ignore */ }
   };
@@ -824,7 +832,7 @@ function drawBoard(el, map, o = {}) {
       let inner = "";
       if (dc === 0) inner += `<span class="co rk">${rank}</span>`;
       if (dr === 7) inner += `<span class="co fl">${"abcdefgh"[file]}</span>`;
-      if (ch) inner += `<span class="pc ${pieceClass(ch)}"></span>`;
+      if (ch) inner += `<span class="pc ${esc(pieceClass(ch))}"></span>`;
       html += `<div class="${cls}" data-sq="${name}">${inner}</div>`;
     }
   }
@@ -991,8 +999,8 @@ async function openReview(uuid) {
     const mine = (d.moves || []).find((m) => m.is_user);
     REVIEW_BLACK = mine ? mine.side === "b"
       : ((d.black && d.black.username) || "").toLowerCase() === (CURRENT_USER || "").toLowerCase();
-    const w = d.white.username || "White", b = d.black.username || "Black";
-    $("reviewtitle").innerHTML = `${w} vs ${b} · <span style="color:var(--muted)">${d.opening_name} · depth ${d.depth} · your ACPL ${d.acpl}</span>`;
+    const w = (d.white && d.white.username) || "White", b = (d.black && d.black.username) || "Black";
+    $("reviewtitle").innerHTML = `${esc(w)} vs ${esc(b)} · <span style="color:var(--muted)">${esc(d.opening_name)} · depth ${esc(d.depth)} · your ACPL ${esc(d.acpl)}</span>`;
     renderSummary(d.summary);
     renderMoveList(d.moves);
     renderKeyMoments(d.key_moments);
@@ -1001,7 +1009,7 @@ async function openReview(uuid) {
     else gotoPly(0);
   } catch (e) {
     $("reviewtitle").textContent = "Review failed";
-    $("movelist").innerHTML = `<div class="errorbox">⚠ ${networkMessage(e)}</div>`;
+    $("movelist").innerHTML = `<div class="errorbox">⚠ ${esc(networkMessage(e))}</div>`;
   } finally {
     cancelNotice();
   }
@@ -1010,7 +1018,7 @@ async function openReview(uuid) {
 function renderSummary(sum) {
   const order = ["Brilliant", "Best", "Excellent", "Good", "Book", "Inaccuracy", "Mistake", "Miss", "Blunder"];
   $("summarybar").innerHTML = order.filter((k) => sum[k]).map((k) =>
-    `<span class="chip cls-${k}">${sum[k]} ${k}</span>`).join("");
+    `<span class="chip cls-${k}">${esc(sum[k])} ${k}</span>`).join("");
 }
 
 function renderMoveList(moves) {
@@ -1018,9 +1026,9 @@ function renderMoveList(moves) {
   while (i < moves.length) {
     const wm = moves[i], bm = moves[i + 1];
     const cell = (m) => m
-      ? `<div class="mv" data-ply="${m.ply}"><span class="ic cls-${m.cls}"></span>${m.san}</div>`
+      ? `<div class="mv" data-ply="${esc(m.ply)}"><span class="ic cls-${esc(m.cls)}"></span>${esc(m.san)}</div>`
       : `<div></div>`;
-    html += `<div class="mvpair"><span class="mvno">${wm.move_no}.</span>${cell(wm)}${cell(bm)}</div>`;
+    html += `<div class="mvpair"><span class="mvno">${esc(wm.move_no)}.</span>${cell(wm)}${cell(bm)}</div>`;
     i += 2;
   }
   $("movelist").innerHTML = html;
@@ -1139,18 +1147,18 @@ function gotoPly(ply) {
 function coachHtml(c) {
   if (!c) return "";
   const row = (label, text, cls) => text
-    ? `<div class="cline ${cls}"><span class="clabel">${label}</span><span>${text}</span></div>` : "";
+    ? `<div class="cline ${esc(cls)}"><span class="clabel">${esc(label)}</span><span>${esc(text)}</span></div>` : "";
   const cause = c.cause_label
-    ? `<span class="ccause ${c.kind === "process" ? "process" : "content"}">${c.cause_label}</span>` : "";
-  const also = (c.also || []).map((a) => `<span class="ccause also">${a}</span>`).join("");
+    ? `<span class="ccause ${c.kind === "process" ? "process" : "content"}">${esc(c.cause_label)}</span>` : "";
+  const also = (c.also || []).map((a) => `<span class="ccause also">${esc(a)}</span>`).join("");
   return `<div class="coach">
-      <div class="chead">${cause}${also}<span class="cswing">${c.swing || ""}</span></div>
+      <div class="chead">${cause}${also}<span class="cswing">${esc(c.swing || "")}</span></div>
       ${row("What happened", c.what || c.headline, "what")}
       ${row("Why it hurts", c.why, "why")}
       ${row("What you missed", c.missed, "missed")}
       ${row("Why it's better", c.better, "better")}
       ${row("Next time, ask", c.ask, "ask")}
-      ${c.evals ? `<div class="cevals">${c.evals}</div>` : ""}
+      ${c.evals ? `<div class="cevals">${esc(c.evals)}</div>` : ""}
     </div>`;
 }
 
@@ -1158,14 +1166,14 @@ function coachHtml(c) {
 function praiseHtml(p) {
   if (!p) return "";
   const row = (label, text, cls) => text
-    ? `<div class="cline ${cls}"><span class="clabel">${label}</span><span>${text}</span></div>` : "";
-  const chips = (p.labels || []).map((l) => `<span class="ccause good">${l}</span>`).join("");
+    ? `<div class="cline ${esc(cls)}"><span class="clabel">${esc(label)}</span><span>${esc(text)}</span></div>` : "";
+  const chips = (p.labels || []).map((l) => `<span class="ccause good">${esc(l)}</span>`).join("");
   return `<div class="coach praise">
-      <div class="chead">${chips}<span class="cswing">${p.headline}</span></div>
+      <div class="chead">${chips}<span class="cswing">${esc(p.headline)}</span></div>
       ${row("Why it works", p.why, "what")}
       ${row("What follows", p.line, "line")}
       ${row("Also good", p.alt, "missed")}
-      ${p.evals ? `<div class="cevals">${p.evals}</div>` : ""}
+      ${p.evals ? `<div class="cevals">${esc(p.evals)}</div>` : ""}
     </div>`;
 }
 
@@ -1175,7 +1183,7 @@ function renderMoveInfo(m) {
   const who = m.is_user ? "You" : "Opponent";
   const hasLine = m.best_line && m.best_line.length;
   const chips = hasLine
-    ? m.best_line.map((san, i) => `<span class="lnmv" data-i="${i}">${san}</span>`).join(" ")
+    ? m.best_line.map((san, i) => `<span class="lnmv" data-i="${i}">${esc(san)}</span>`).join(" ")
     : "";
   const lineBlock = hasLine
     ? `<button id="lineBtn" class="linebtn">Show engine line ▸</button>
@@ -1186,11 +1194,11 @@ function renderMoveInfo(m) {
     : m.praise
     ? praiseHtml(m.praise)
     : m.explanation
-    ? m.explanation
-    : `${who} played <b>${m.san}</b>. Engine's choice: ${m.best_san || "—"}. Evaluation: ${evalP >= 0 ? "+" : ""}${evalP} (White).`;
+    ? esc(m.explanation)
+    : `${who} played <b>${esc(m.san)}</b>. Engine's choice: ${esc(m.best_san || "—")}. Evaluation: ${evalP >= 0 ? "+" : ""}${evalP} (White).`;
   $("moveinfo").innerHTML = `
-    <div class="mihead"><span class="tag cls-${m.cls}">${m.cls}</span>
-      <b>${m.move_no}${m.side === "w" ? "." : "…"} ${m.san}</b>
+    <div class="mihead"><span class="tag cls-${esc(m.cls)}">${esc(m.cls)}</span>
+      <b>${esc(m.move_no)}${m.side === "w" ? "." : "…"} ${esc(m.san)}</b>
       <span style="color:var(--muted);font-size:12px">${who}${m.cpl && !(REVIEW && REVIEW.beginner) ? " · −" + (m.cpl/100).toFixed(1) + " pawns" : ""}</span>
     </div>
     <div class="mibody">${body}</div>${lineBlock}`;
@@ -1214,10 +1222,10 @@ function renderKeyMoments(list) {
   if (!list || !list.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="kmhead">Key moments <span>start here, then step through the rest</span></div>
     <div class="kmlist">${list.map((k, i) => `
-      <button class="km km-${k.kind}" data-i="${i}">
+      <button class="km km-${esc(k.kind)}" data-i="${i}">
         <span class="kmno">${i + 1}</span>
-        <span class="kmtext"><span class="kmtitle">${k.title}</span>
-        <span class="kmmove">${k.move_no}${k.side === "w" ? "." : "…"} ${k.san}</span></span>
+        <span class="kmtext"><span class="kmtitle">${esc(k.title)}</span>
+        <span class="kmmove">${esc(k.move_no)}${k.side === "w" ? "." : "…"} ${esc(k.san)}</span></span>
       </button>`).join("")}</div>`;
   box.querySelectorAll(".km").forEach((el) => el.onclick = () => showMoment(+el.dataset.i));
 }
@@ -1234,7 +1242,7 @@ function showMoment(i) {
     gotoPly(k.ply);
     markMoment(i);
     $("moveinfo").insertAdjacentHTML("afterbegin",
-      `<div class="kmbanner good">${k.title}: ${k.cls === "Brilliant"
+      `<div class="kmbanner good">${esc(k.title)}: ${k.cls === "Brilliant"
         ? "you found a sacrifice that works." : "you found the engine's top move here."}</div>`);
     return;
   }
@@ -1247,8 +1255,8 @@ function showMoment(i) {
   const mv = `${k.move_no}${k.side === "w" ? "." : "…"}`;
   $("navLabel").textContent = `Before ${mv} ${k.san}`;
   $("moveinfo").innerHTML = `
-    <div class="kmbanner">${k.title}</div>
-    <div class="mibody">In the game you played <b>${k.san}</b> here. Can you find a better move?
+    <div class="kmbanner">${esc(k.title)}</div>
+    <div class="mibody">In the game you played <b>${esc(k.san)}</b> here. Can you find a better move?
       Click one of your pieces, then where it should go.</div>
     <div id="retryFb" class="retryfb"></div>
     <div class="kmactions">
@@ -1257,7 +1265,7 @@ function showMoment(i) {
     </div>`;
   const hint = $("kmHint");
   if (hint) hint.onclick = () => {
-    $("retryFb").innerHTML = `<div class="hintnote">💡 ${k.coach.ask}</div>`;
+    $("retryFb").innerHTML = `<div class="hintnote">💡 ${esc(k.coach.ask)}</div>`;
   };
   $("kmReveal").onclick = () => { gotoPly(k.ply); markMoment(i); };
 }
@@ -1297,21 +1305,21 @@ async function gradeRetry(k, uci) {
     const r = await fetch(`/api/practice/grade?fen=${encodeURIComponent(k.fen_before)}&move=${uci}`
       + `&beginner=${REVIEW && REVIEW.beginner ? "true" : "false"}`);
     const g = await r.json();
-    if (!r.ok) { $("retryFb").innerHTML = `<div class="warnnote">${g.detail || "That move isn't legal here."}</div>`; return; }
+    if (!r.ok) { $("retryFb").innerHTML = `<div class="warnnote">${esc(g.detail || "That move isn't legal here.")}</div>`; return; }
     drawArrows([{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: "#6ea8df" }]);
     const good = ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(g.cls);
     if (good) {
       RETRY.done = true;
-      $("retryFb").innerHTML = `<div class="okbanner">✓ <b>${g.played_san}</b> works (${g.cls.toLowerCase()}).
-        ${g.played_uci === k.best_uci ? "That's the engine's top choice." : `The engine's top choice was ${k.best_san}.`}</div>
+      $("retryFb").innerHTML = `<div class="okbanner">✓ <b>${esc(g.played_san)}</b> works (${esc(g.cls.toLowerCase())}).
+        ${g.played_uci === k.best_uci ? "That's the engine's top choice." : `The engine's top choice was ${esc(k.best_san)}.`}</div>
         ${g.praise ? praiseHtml(g.praise) : ""}`;
     } else {
-      $("retryFb").innerHTML = `<div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b></div>
-        ${g.coach ? coachHtml(g.coach) : `<div class="fbbody">${g.comment}</div>`}
+      $("retryFb").innerHTML = `<div class="fbhead"><span class="tag cls-${esc(g.cls)}">${esc(g.cls)}</span> <b>${esc(g.played_san)}</b></div>
+        ${g.coach ? coachHtml(g.coach) : `<div class="fbbody">${esc(g.comment)}</div>`}
         <div class="hintsm" style="margin-top:6px">Try another move, or press “Show what happened”.</div>`;
     }
   } catch (e) {
-    $("retryFb").innerHTML = `<div class="warnnote">⚠ ${e.message}</div>`;
+    $("retryFb").innerHTML = `<div class="warnnote">⚠ ${esc(e.message)}</div>`;
   }
 }
 
@@ -1368,9 +1376,9 @@ async function loadPractice() {
 function renderGuide(guide) {
   $("guide").innerHTML = guide.map((g) => `
     <div class="card guidecard">
-      <h4><span class="gicon">${g.icon}</span> ${g.title}</h4>
-      <p class="gblurb">${g.blurb}</p>
-      <ul class="glist">${g.items.map((it) => `<li>${it}</li>`).join("")}</ul>
+      <h4><span class="gicon">${esc(g.icon)}</span> ${esc(g.title)}</h4>
+      <p class="gblurb">${esc(g.blurb)}</p>
+      <ul class="glist">${g.items.map((it) => `<li>${esc(it)}</li>`).join("")}</ul>
     </div>`).join("");
 }
 
@@ -1383,11 +1391,11 @@ function renderPersonal() {
   const op = LAST_REPORT.skills.find((s) => s.key === "openings");
   const worst = op && op.stats && op.stats.worst_opening;
   const tips = [];
-  if (weak) tips.push(`Your lowest skill area is <b>${weak.label}</b> (${weak.score}) — keep its habits in mind while you drill.`);
-  if (worst) tips.push(`Your toughest opening lately is <b>${worst.name}</b> (${worst.score_pct}% score) — revisit its plans below.`);
+  if (weak) tips.push(`Your lowest skill area is <b>${esc(weak.label)}</b> (${esc(weak.score)}) — keep its habits in mind while you drill.`);
+  if (worst) tips.push(`Your toughest opening lately is <b>${esc(worst.name)}</b> (${esc(worst.score_pct)}% score) — revisit its plans below.`);
   if (!tips.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="card personalcard">
-      <h4>For you, @${LAST_REPORT.player.username}</h4>${tips.map((t) => `<p>${t}</p>`).join("")}</div>`;
+      <h4>For you, @${esc(LAST_REPORT.player.username)}</h4>${tips.map((t) => `<p>${t}</p>`).join("")}</div>`;
 }
 
 function startDrills(drills) {
@@ -1434,8 +1442,8 @@ function loadDrill(i) {
   $("drillCounter").textContent = `Position ${i + 1} / ${P_DRILLS.length}`;
   $("drillTheme").textContent = d.theme;
   $("drillScore").textContent = P_SCORE.total ? `Score ${P_SCORE.good}/${P_SCORE.total}` : "";
-  $("drillTurn").innerHTML = `<span class="turndot ${d.side}"></span>${d.side === "white" ? "White" : "Black"} to move — that's you. Click a piece, then its destination.`;
-  $("drillPrompt").innerHTML = `<b>${d.prompt}</b>`;
+  $("drillTurn").innerHTML = `<span class="turndot ${esc(d.side)}"></span>${d.side === "white" ? "White" : "Black"} to move — that's you. Click a piece, then its destination.`;
+  $("drillPrompt").innerHTML = `<b>${esc(d.prompt)}</b>`;
   $("drillFeedback").innerHTML = P_ENGINE_OK ? ""
     : `<div class="warnnote">⚙ Stockfish isn't installed, so moves can't be graded. Install it to enable drill feedback.</div>`;
   $("drillHint").classList.toggle("hidden", !P_ENGINE_OK);
@@ -1475,7 +1483,7 @@ async function submitDrill(uci) {
     const r = await fetch(`/api/practice/grade?fen=${encodeURIComponent(d.fen)}&move=${uci}`);
     const g = await r.json();
     if (!r.ok) {
-      $("drillFeedback").innerHTML = `<div class="warnnote">${(g && g.detail) || "Illegal move — try again."}</div>`;
+      $("drillFeedback").innerHTML = `<div class="warnnote">${esc((g && g.detail) || "Illegal move — try again.")}</div>`;
       P_SEL = null; drawDrillBoard();
       return;
     }
@@ -1494,7 +1502,7 @@ async function submitDrill(uci) {
     $("drillNext").classList.remove("hidden");
     $("drillNext").textContent = P_IDX >= P_DRILLS.length - 1 ? "Restart ↻" : "Next position ›";
   } catch (e) {
-    $("drillFeedback").innerHTML = `<div class="warnnote">⚠ ${e.message}</div>`;
+    $("drillFeedback").innerHTML = `<div class="warnnote">⚠ ${esc(e.message)}</div>`;
   }
 }
 
@@ -1503,17 +1511,17 @@ function renderDrillFeedback(g, d, ok) {
   const evalTxt = `${ev >= 0 ? "+" : ""}${ev.toFixed(1)}`;
   const showBest = g.best_uci && g.best_uci !== g.played_uci;
   const legend = `<div class="alegend"><span class="adot warn"></span>your move${
-    showBest ? `<span class="adot best"></span>engine's pick (${g.best_san})` : ""}</div>`;
+    showBest ? `<span class="adot best"></span>engine's pick (${esc(g.best_san)})` : ""}</div>`;
   $("drillFeedback").innerHTML = `
-    <div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b>
+    <div class="fbhead"><span class="tag cls-${esc(g.cls)}">${esc(g.cls)}</span> <b>${esc(g.played_san)}</b>
       <span class="fbeval">eval ${evalTxt}</span></div>
-    <div class="fbbody">${g.coach ? coachHtml(g.coach) : g.praise ? praiseHtml(g.praise) : g.comment}</div>
-    <div class="fbprinciple"><b>Why this matters:</b> ${d.principle}</div>
+    <div class="fbbody">${g.coach ? coachHtml(g.coach) : g.praise ? praiseHtml(g.praise) : esc(g.comment)}</div>
+    <div class="fbprinciple"><b>Why this matters:</b> ${esc(d.principle)}</div>
     ${showBest ? legend : ""}`;
 }
 
 $("drillHint").onclick = () => {
-  $("drillFeedback").innerHTML = `<div class="hintnote">💡 ${P_DRILLS[P_IDX].hint}</div>`;
+  $("drillFeedback").innerHTML = `<div class="hintnote">💡 ${esc(P_DRILLS[P_IDX].hint)}</div>`;
 };
 $("drillReset").onclick = () => loadDrill(P_IDX);
 $("drillNext").onclick = () => {
@@ -1558,7 +1566,7 @@ async function loadDeck(force = false) {
     if (!D_CARDS.length) { deckMessage(DECK_EMPTY); return; }
     loadCard(0);
   } catch (e) {
-    deckMessage(`<div class="warnnote">⚠ ${e.message}</div>`);
+    deckMessage(`<div class="warnnote">⚠ ${esc(e.message)}</div>`);
   }
 }
 
@@ -1587,8 +1595,8 @@ function loadCard(i) {
   $("deckCounter").textContent = `Card ${i + 1} / ${D_CARDS.length}`;
   $("deckTheme").textContent = c.cause_label || "";
   $("deckScore").textContent = D_SCORE.total ? `Solved ${D_SCORE.good}/${D_SCORE.total}` : "";
-  $("deckTurn").innerHTML = `<span class="turndot ${c.side}"></span>${c.side === "white" ? "White" : "Black"} to move — you, in one of your games. Click a piece, then its destination.`;
-  $("deckPrompt").innerHTML = `<b>${c.prompt}</b>`;
+  $("deckTurn").innerHTML = `<span class="turndot ${esc(c.side)}"></span>${c.side === "white" ? "White" : "Black"} to move — you, in one of your games. Click a piece, then its destination.`;
+  $("deckPrompt").innerHTML = `<b>${esc(c.prompt)}</b>`;
   $("deckHints").innerHTML = "";
   $("deckFeedback").innerHTML = "";
   $("deckHint").classList.remove("hidden");
@@ -1624,7 +1632,7 @@ async function submitCard(uci) {
     const g = await r.json();
     if (!r.ok) {
       const msg = typeof (g && g.detail) === "string" ? g.detail : "That move didn't work — try again.";
-      $("deckFeedback").innerHTML = `<div class="warnnote">${msg}</div>`;
+      $("deckFeedback").innerHTML = `<div class="warnnote">${esc(msg)}</div>`;
       D_SEL = null; drawDeckBoard();
       return;
     }
@@ -1641,7 +1649,7 @@ async function submitCard(uci) {
     $("deckNext").classList.remove("hidden");
     $("deckNext").textContent = D_IDX >= D_CARDS.length - 1 ? "Finish ›" : "Next card ›";
   } catch (e) {
-    $("deckFeedback").innerHTML = `<div class="warnnote">⚠ ${e.message}</div>`;
+    $("deckFeedback").innerHTML = `<div class="warnnote">⚠ ${esc(e.message)}</div>`;
   } finally {
     D_BUSY = false;
   }
@@ -1660,19 +1668,19 @@ function renderCardFeedback(g, c) {
   const verdict = g.correct
     ? `<span class="tag deckok">Solved</span>`
     : `<span class="tag deckmiss">Not yet</span>`;
-  const cls = g.cls ? `<span class="tag cls-${g.cls}">${g.cls}</span>` : "";
+  const cls = g.cls ? `<span class="tag cls-${esc(g.cls)}">${esc(g.cls)}</span>` : "";
   const body = g.coach ? coachHtml(g.coach)
     : g.praise ? praiseHtml(g.praise)
-    : g.comment ? g.comment
-    : g.correct ? `${g.played_san} is the move the engine found in your game.`
-    : `The engine's move here was <b>${g.best_san}</b>.`;
+    : g.comment ? esc(g.comment)
+    : g.correct ? `${esc(g.played_san)} is the move the engine found in your game.`
+    : `The engine's move here was <b>${esc(g.best_san)}</b>.`;
   const legend = !g.correct && g.best_san
-    ? `<div class="alegend"><span class="adot warn"></span>your move<span class="adot best"></span>better move (${g.best_san})</div>` : "";
+    ? `<div class="alegend"><span class="adot warn"></span>your move<span class="adot best"></span>better move (${esc(g.best_san)})</div>` : "";
   $("deckFeedback").innerHTML = `
-    <div class="fbhead">${verdict}${cls} <b>${g.played_san}</b>
-      <span class="fbeval">${nextDueText(g)}</span></div>
+    <div class="fbhead">${verdict}${cls} <b>${esc(g.played_san)}</b>
+      <span class="fbeval">${esc(nextDueText(g))}</span></div>
     <div class="fbbody">${body}</div>
-    ${g.what ? `<div class="fbprinciple"><b>In your game, ${c.played_san}:</b> ${g.what}</div>` : ""}
+    ${g.what ? `<div class="fbprinciple"><b>In your game, ${esc(c.played_san)}:</b> ${esc(g.what)}</div>` : ""}
     ${legend}`;
 }
 
@@ -1681,7 +1689,7 @@ $("deckHint").onclick = () => {
   if (!c || D_HINTS >= c.hints.length) return;
   D_HINTS++;
   $("deckHints").innerHTML = c.hints.slice(0, D_HINTS)
-    .map((h, i) => `<div class="hintnote">💡 <b>Hint ${i + 1}.</b> ${h}</div>`).join("");
+    .map((h, i) => `<div class="hintnote">💡 <b>Hint ${i + 1}.</b> ${esc(h)}</div>`).join("");
   $("deckHint").textContent = D_HINTS >= c.hints.length ? "No more hints" : "Another hint";
   $("deckHint").disabled = D_HINTS >= c.hints.length;
 };
@@ -1776,7 +1784,7 @@ function updateSandboxBar() {
 }
 
 function sNote(msg) {
-  $("sFeedback").innerHTML = `<div class="warnnote">${msg}</div>`;
+  $("sFeedback").innerHTML = `<div class="warnnote">${esc(msg)}</div>`;
 }
 
 function sSquareClick(sq) {
@@ -1882,24 +1890,24 @@ async function submitSandboxMove(uci) {
 function renderSandboxFeedback(g, whiteMoved) {
   if (g.game_over) {
     $("sFeedback").innerHTML = `
-      <div class="fbhead"><span class="tag cls-Best">${g.san}</span></div>
-      <div class="fbbody"><b>${g.game_over.text}</b> Press ↶ Undo to explore another
+      <div class="fbhead"><span class="tag cls-Best">${esc(g.san)}</span></div>
+      <div class="fbbody"><b>${esc(g.game_over.text)}</b> Press ↶ Undo to explore another
         continuation, or ✎ Edit board to start again.</div>`;
     return;
   }
   if (!g.graded) {
-    $("sFeedback").innerHTML = `<div class="fbbody"><b>${g.san}</b> played.${
+    $("sFeedback").innerHTML = `<div class="fbbody"><b>${esc(g.san)}</b> played.${
       S_ENGINE_OK ? "" : " Install Stockfish to have moves graded."}</div>`;
     return;
   }
   // eval_after is from the mover's perspective; show it as White's.
   const evW = (whiteMoved ? g.eval_after : -g.eval_after) / 100;
   const line = g.best_line && g.best_line.length
-    ? `<div class="fbprinciple"><b>Engine line:</b> ${g.best_line.join(" ")}</div>` : "";
+    ? `<div class="fbprinciple"><b>Engine line:</b> ${esc(g.best_line.join(" "))}</div>` : "";
   $("sFeedback").innerHTML = `
-    <div class="fbhead"><span class="tag cls-${g.cls}">${g.cls}</span> <b>${g.played_san}</b>
+    <div class="fbhead"><span class="tag cls-${esc(g.cls)}">${esc(g.cls)}</span> <b>${esc(g.played_san)}</b>
       <span class="fbeval">eval ${evW >= 0 ? "+" : ""}${evW.toFixed(1)} (White)</span></div>
-    <div class="fbbody">${g.comment}</div>${line}`;
+    <div class="fbbody">${esc(g.comment)}</div>${line}`;
 }
 
 function pushSHistory(g, before, whiteMoved) {
@@ -1918,7 +1926,7 @@ function pushSHistory(g, before, whiteMoved) {
 function renderSHistory(selIdx = S_HIST.length - 1) {
   $("sHistory").innerHTML = S_HIST.map((h, i) =>
     `<span class="hmv${i === selIdx ? " on" : ""}" data-i="${i}">${
-      h.cls ? `<span class="ic cls-${h.cls}"></span>` : ""}${h.label}</span>`).join("");
+      h.cls ? `<span class="ic cls-${esc(h.cls)}"></span>` : ""}${esc(h.label)}</span>`).join("");
   $("sHistory").querySelectorAll(".hmv").forEach((el) => el.onclick = () => {
     const h = S_HIST[+el.dataset.i];
     $("sFeedback").innerHTML = h.feedback;

@@ -56,8 +56,9 @@ _BULK_HASH_MB = _env_int("ENGINE_BULK_HASH_MB", 64)
 # Seconds one search may take before Stockfish counts as hung and is killed.
 # Searches normally end at their depth, so this is far above any real one.
 SEARCH_TIMEOUT = _env_int("ENGINE_SEARCH_TIMEOUT", 120)
-# Seconds Stockfish may take to start, and to exit when asked to.
-START_TIMEOUT = 10
+# Seconds Stockfish may take to start, and to exit when asked to. Starting uses
+# enough CPU to take several seconds on a tenth of a core.
+START_TIMEOUT = 30
 # A bulk run gives up on its remaining games after this many timeouts: one can
 # be bad luck, but an engine that keeps hanging would use the full time limit
 # on every game.

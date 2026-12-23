@@ -274,11 +274,19 @@ def test_time_card_explains_missing_live_games(page, stub_report):
 def test_time_panel_hides_empty_chart(page, stub_report):
     report = _without_live_games(_make_report())
     report["details"] = {"time_management": {
-        "label": "Time Management", "phases": {"opening": 0, "middlegame": 0, "endgame": 0}}}
+        "label": "Time Management", "phases": {"opening": 0, "middlegame": 0, "endgame": 0}},
+        "openings": {"label": "Openings", "engine_required": True}}
     stub_report(report)
     _submit_username(page, "testplayer")
     _open_panel(page, "time_management")
     expect(page.locator("#modalCanvas")).to_be_hidden()
+    expect(page.locator("#modalCanvasNote")).to_have_text("No clock data to chart.")
+
+    # Another panel without a chart must not inherit the note.
+    page.locator("#modalClose").click()
+    _open_panel(page, "openings")
+    expect(page.locator("#modalCanvas")).to_be_hidden()
+    expect(page.locator("#modalCanvasNote")).to_be_hidden()
 
 
 def test_time_panel_keeps_chart_with_partial_data(page, stub_report):
@@ -345,15 +353,21 @@ def test_practice_ignores_placeholder_scores_for_lowest_skill(page, stub_report)
     expect(page.locator("#practicePersonal")).to_contain_text("lowest skill area is Openings (65)")
 
 
-@pytest.mark.parametrize("stats", [
-    {"avg_accuracy": None, "quick_wins": 0, "quick_losses": 3},
-    {"avg_accuracy": 51.0, "quick_wins": 0, "quick_losses": 0},
-    {"avg_cpl": 90, "blunders_per_game": 0, "mistakes_per_game": 0},
+@pytest.mark.parametrize("key, stats", [
+    ("tactics", {"avg_accuracy": None, "quick_wins": 0, "quick_losses": 3}),
+    ("tactics", {"avg_accuracy": 51.0, "quick_wins": 0, "quick_losses": 0}),
+    ("tactics", {"avg_cpl": 90, "blunders_per_game": 0, "mistakes_per_game": 0}),
+    ("time_management", {"games_analyzed": 1}),
+    ("endgames", {"games_reached_endgame": 1}),
+    ("advantage_capitalization", {"qualifying_games": 1}),
+    ("resourcefulness", {"qualifying_games": 1}),
 ])
-def test_practice_still_names_a_low_score_that_has_data(page, stub_report, stats):
+def test_practice_still_names_a_low_score_that_has_data(page, stub_report, key, stats):
     report = _make_report()
-    _skill(report, "tactics").update(score=12, confidence="low", stats=stats)
+    skill = _skill(report, key)
+    skill.update(score=12, confidence="low", stats=stats)
     stub_report(report)
     _submit_username(page, "testplayer")
     page.locator("#tabPractice").click()
-    expect(page.locator("#practicePersonal")).to_contain_text("lowest skill area is Tactics (12)")
+    expect(page.locator("#practicePersonal")).to_contain_text(
+        f"lowest skill area is {skill['label']} (12)")

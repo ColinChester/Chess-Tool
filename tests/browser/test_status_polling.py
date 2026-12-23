@@ -86,8 +86,7 @@ IDLE = [
 @pytest.mark.parametrize("reply", IDLE)
 def test_polling_stops_when_nothing_is_running(page, status, reply):
     _load(page, status, reply)
-    status.ticks(6)
-    assert status.ticks(5) == 0
+    assert status.ticks(8) == 2     # three checks in all, counting the one on load
     expect(page.locator("#warmbadge")).to_be_hidden()
 
 
@@ -117,6 +116,13 @@ def test_polling_continues_while_running_and_stops_when_ready(page, status, repl
     assert status.ticks(1) == 1
     expect(badge).to_contain_text("ready for all 10")
     assert status.ticks(5) == 0
+
+
+def test_running_without_a_game_count_shows_no_progress(page, status):
+    """The server can forget a player's games while their run is still going."""
+    _load(page, status, _new("running", 0, total=0))
+    assert status.ticks(5) == 5
+    expect(page.locator("#warmbadge")).to_be_hidden()
 
 
 def test_polling_continues_while_queued(page, status):

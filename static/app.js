@@ -824,8 +824,8 @@ function startStatusPolling() {
 
 function showWarmProgress(s, phase) {
   const badge = $("warmbadge");
-  // A queued run has no progress to show yet.
-  const visible = phase === "ready" || (phase === "active" && s.state !== "queued");
+  // No progress to show for a queued run, or if the server has dropped the games.
+  const visible = phase === "ready" || (phase === "active" && s.state !== "queued" && s.total > 0);
   badge.classList.toggle("hidden", !visible);
   if (!visible) return;
   badge.innerHTML = phase === "ready"

@@ -85,6 +85,19 @@ class ParsedGame:
     def user_moves(self) -> List[MoveInfo]:
         return [m for m in self.moves if m.color == self.user_color]
 
+    @property
+    def has_live_clock(self) -> bool:
+        """Played on a live clock. Daily (correspondence) games allow days per
+        move, so their clocks say nothing about time management."""
+        daily = self.time_class == "daily" or "/" in self.time_control
+        return bool(self.base and self.moves) and not daily
+
+    @property
+    def reached_move15(self) -> bool:
+        """Both sides played 15 moves (30 plies). For a shorter game, the
+        engine's `move15_eval` is really the final position's evaluation."""
+        return self.total_plies >= 30
+
 
 _OPENING_FROM_URL = re.compile(r"openings/([^/?#]+)")
 

@@ -10,7 +10,7 @@ post-game accuracy figures, clock usage, and game phase. The architecture
 exposes an optional `engine` hook (see chessstats/engine.py) so a Stockfish
 pass can refine the tactics/advantage/resourcefulness scores later — that is
 the "hybrid" design. Each skill reports a `confidence` flag so the UI can show
-which numbers are solid (time, openings) vs. estimated (tactics).
+which numbers are solid (time) vs. estimated (tactics without an engine).
 """
 from __future__ import annotations
 
@@ -59,8 +59,15 @@ def _result_value(r: str) -> float:
 # --------------------------------------------------------------------------
 
 def score_time_management(games: List[ParsedGame]) -> Dict:
-    """High confidence: built from real per-move clock data."""
-    timed = [g for g in games if g.base and g.moves]
+    """High confidence: built from real per-move clock data of live games."""
+    timed = [g for g in games if g.has_live_clock]
+    if not timed:
+        return {
+            "key": "time_management", "label": "Time Management", "score": 50.0,
+            "confidence": "low",
+            "stats": {"games_analyzed": 0, "lost_on_time": 0,
+                      "note": "Need live (non-daily) games with clock data."},
+        }
     flagged = sum(1 for g in timed if g.lost_on_time)
     scramble_games = 0          # games where user dropped below 10% of base clock
     low_time_blunderzone = 0    # user moves made with < 5s on the clock
@@ -105,8 +112,25 @@ def score_time_management(games: List[ParsedGame]) -> Dict:
     }
 
 
-def score_openings(games: List[ParsedGame]) -> Dict:
-    """Medium-high confidence: results + opening accuracy by opening family."""
+def _expected_score_pct(cp: float) -> float:
+    """Map a centipawn evaluation (player's side) to a 0-100 expected score.
+
+    This is the usual Elo-style curve: 0 -> 50, +100 -> 64, +300 -> 85, and
+    the mirror image when behind. It flattens out at 0 and 100, so a mate score
+    or a huge material lead counts little more than a clearly won position.
+    """
+    return 100 / (1 + 10 ** (-cp / 400))
+
+
+def score_openings(games: List[ParsedGame], evals=None) -> Dict:
+    """How good is your position when the opening ends?
+
+    With engine data: the evaluation after move 15, mapped to an expected score
+    per game and then averaged, so no single game can dominate. Games that ended
+    before move 15 are left out: they have no move-15 position, only a final one.
+    Without: your overall score rate, which is only an estimate because it
+    reflects the whole game. The per-opening stats are results-based either way.
+    """
     by_opening: Dict[str, List[ParsedGame]] = defaultdict(list)
     for g in games:
         name = g.opening_name or "Unknown"
@@ -133,21 +157,30 @@ def score_openings(games: List[ParsedGame]) -> Dict:
     best = max(played, key=lambda f: f["score_pct"], default=None)
     worst = min(played, key=lambda f: f["score_pct"], default=None)
 
-    overall_score = sum(_result_value(g.user_result) for g in games)
-    overall_pct = _rate(overall_score, len(games)) * 100
-    # Center on 50: a 50% score rate -> ~50 skill points.
-    score = overall_pct
+    stats = {
+        "distinct_openings": len(played),
+        "best_opening": best,
+        "worst_opening": worst,
+        "top_families": families[:8],
+    }
+
+    move15 = [evals[g.uuid].move15_eval for g in games
+              if g.reached_move15 and g.uuid in evals
+              and evals[g.uuid].move15_eval is not None] if evals else []
+    if move15:
+        score = statistics.mean(_expected_score_pct(cp) for cp in move15)
+        confidence = "high"
+        stats["games_scored"] = len(move15)
+    else:
+        # Center on 50: a 50% score rate -> 50 skill points.
+        score = _rate(sum(_result_value(g.user_result) for g in games), len(games)) * 100
+        confidence = "estimate"
     return {
         "key": "openings",
         "label": "Openings",
         "score": round(_clamp(score), 1),
-        "confidence": "medium",
-        "stats": {
-            "distinct_openings": len(played),
-            "best_opening": best,
-            "worst_opening": worst,
-            "top_families": families[:8],
-        },
+        "confidence": confidence,
+        "stats": stats,
     }
 
 
@@ -400,7 +433,10 @@ def overall_stats(games: List[ParsedGame]) -> Dict:
 def build_tips(skills: List[Dict], overall: Dict) -> List[Dict]:
     """Turn the weakest skills and notable findings into actionable advice."""
     tips: List[Dict] = []
-    ranked = sorted(skills, key=lambda s: s["score"])
+    tm = next((s for s in skills if s["key"] == "time_management"), None)
+    # Without live games the time score is a placeholder, not a weakness.
+    ranked = sorted((s for s in skills if s is not tm or tm["stats"]["games_analyzed"]),
+                    key=lambda s: s["score"])
 
     advice = {
         "time_management": "You're losing points on the clock. Set a per-move "
@@ -429,7 +465,6 @@ def build_tips(skills: List[Dict], overall: Dict) -> List[Dict]:
         })
 
     # Specific data-driven callouts.
-    tm = next((s for s in skills if s["key"] == "time_management"), None)
     if tm and tm["stats"].get("lost_on_time", 0) > 0:
         tips.append({
             "skill": "Time Management", "key": "flagging", "score": tm["score"],
@@ -476,7 +511,7 @@ def analyze(
     """Run the full skill analysis. When `evals` is supplied (deep pass), the
     engine-dependent skills are computed from real evaluations."""
     skills = [
-        score_openings(games),
+        score_openings(games, evals),
         score_tactics(games, evals),
         score_endgames(games, evals),
         score_advantage_capitalization(games, evals),

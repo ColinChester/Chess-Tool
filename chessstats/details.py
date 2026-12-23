@@ -256,7 +256,8 @@ def openings_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict
 
     def move15_avg(gs):
         vals = [evals[g.uuid].move15_eval for g in gs
-                if g.uuid in evals and evals[g.uuid].move15_eval is not None]
+                if g.reached_move15 and g.uuid in evals
+                and evals[g.uuid].move15_eval is not None]
         return round(statistics.mean(vals) / 100, 1) if vals else None
 
     white = [g for g in games if g.user_color == chess.WHITE]
@@ -334,7 +335,9 @@ def openings_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict
                 s = _good if mc >= 0.3 else (_warn if mc < -0.2 else _neut)
                 interp.append(s(f"With the {color} pieces",
                                 f"{mc:+} points {'ahead' if mc >= 0 else 'behind'} after move 15."))
-    elif not has_engine:
+    elif has_engine:
+        interp.append(_neut("Move-15 score", "None of the evaluated games reached move 15."))
+    else:
         interp.append(_neut("Move-15 score", "Enable deep (Stockfish) analysis to see how "
                                              "far ahead/behind you are after the opening phase."))
 
@@ -514,7 +517,7 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
 
 # --------------------------------------------------------------------------
 def time_detail(games: List[ParsedGame]) -> Dict:
-    timed = [g for g in games if g.base and g.moves]
+    timed = [g for g in games if g.has_live_clock]
     # Average time spent by phase (thirds of the game) as % of moves.
     phase_spent = {"opening": [], "middlegame": [], "endgame": []}
     flagged = 0
@@ -532,7 +535,11 @@ def time_detail(games: List[ParsedGame]) -> Dict:
     phases = {k: round(statistics.mean(v), 1) if v else 0 for k, v in phase_spent.items()}
 
     interp = []
-    if flagged:
+    if not timed:
+        interp.append(_neut("No live games",
+            "Time management is measured on live games only, and there are none here. "
+            "Daily games are left out because their clocks run for days."))
+    elif flagged:
         interp.append(_bad("Flagging",
             f"You lost on time in {flagged} game(s). Those are whole points handed over."))
     else:
@@ -854,7 +861,7 @@ def _tip_time(tip, sk, overall, details):
         "middlegame, where the real decisions are.",
         "Under 30 seconds, simplify: make safe, solid moves and trade into clear positions "
         "instead of calculating long lines.",
-        "In daily/online games, pre-move only obvious recaptures — pre-moving in sharp "
+        "In fast online games, pre-move only obvious recaptures — pre-moving in sharp "
         "spots is a common way to blunder.",
     ]
     return rationale, steps

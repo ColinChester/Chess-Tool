@@ -1011,6 +1011,7 @@ function wireBoard(el) {
     d.ghost.remove();
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 0);
+    if (!d.pc.isConnected) return;      // the board was redrawn mid-drag: not a move any more
     const sq = e.type === "pointerup" ? squareAt(el, e) : null;
     const to = sq ? sq.dataset.sq : null;
     const b = el._board;
@@ -1783,11 +1784,20 @@ let S_INIT = false;
 let S_MODE = "setup";    // "setup" | "play"
 let S_MAP = {};          // setup-mode piece map {square: "P"|"k"|...}
 let S_TOOL = null;       // selected palette piece, "erase", or null
-let S_FEN = START_FEN;   // play-mode position
+let S_FEN = START_FEN;   // current play-mode position (after the last move)
+let S_VIEW = null;       // index in S_HIST of the earlier move on screen, or null for S_FEN
 let S_SEL = null;        // selected from-square in play mode
-let S_BUSY = false, S_ENGINE_OK = true;
-let S_LAST = null, S_ARROWS = [];   // last move played, and its grade arrow
-let S_HIST = [];         // {label, cls, fenBefore, feedback}
+let S_BUSY = false, S_ENGINE_OK = true;   // S_BUSY: a move is being graded
+let S_REQ = 0;           // bumped to drop the reply to a request that no longer applies
+let S_HIST = [];         // {label, cls, fenBefore, fenAfter, last, status, over, feedback}
+
+// Looking back at an earlier move? Moves are played from the position on screen.
+const sBrowsing = () => S_MODE === "play" && S_VIEW !== null;
+const sViewFen = () => (S_VIEW === null ? S_FEN : S_HIST[S_VIEW].fenAfter);
+// The move that led to the position on screen (undefined before the first move).
+const sViewMove = () => S_HIST[S_VIEW === null ? S_HIST.length - 1 : S_VIEW];
+// No moves while one is being graded, or once the game on screen has ended.
+const sLocked = () => S_BUSY || !!(sViewMove() && sViewMove().over);
 
 function initSandbox() {
   if (S_INIT) return;
@@ -1812,20 +1822,30 @@ function buildPalette() {
 
 function renderSBoard() {
   const setup = S_MODE === "setup";
-  const map = setup ? S_MAP : fenPieces(S_FEN);
-  const whiteToMove = S_FEN.split(" ")[1] === "w";
+  const fen = sViewFen();
+  const map = setup ? S_MAP : fenPieces(fen);
+  const whiteToMove = fen.split(" ")[1] === "w";
+  const move = setup ? null : sViewMove();
+  $("sboard").classList.toggle("browsing", sBrowsing());
   drawBoard($("sboard"), map, {
     flip: BOARD_FLIP.sboard,
-    fen: setup ? null : S_FEN,
+    fen: setup ? null : fen,
     sel: setup ? null : S_SEL,
-    last: setup ? null : S_LAST,
+    last: move ? move.last : null,
     onSquare: sSquareClick,
     onDrop: sDrop,
-    canDrag: (sq) => setup || (!S_BUSY && !!map[sq] && (map[sq] === map[sq].toUpperCase()) === whiteToMove),
+    canDrag: (sq) => setup || (!sLocked() && !!map[sq] && (map[sq] === map[sq].toUpperCase()) === whiteToMove),
   });
-  if (!setup && S_ARROWS.length) drawArrowsOn($("sboard"), S_ARROWS, BOARD_FLIP.sboard);
+  // An earlier move always gets an arrow. The latest one only if it was weak:
+  // the highlight already shows it.
+  if (move && (sBrowsing() || !isGoodMove(move.cls)))
+    drawArrowsOn($("sboard"), [{ ...move.last, color: moveColor(move.cls) }], BOARD_FLIP.sboard);
 }
 BOARD_REDRAW.sboard = renderSBoard;
+
+// `cls` is a move's grade, or null when it wasn't graded.
+const isGoodMove = (cls) => !cls || ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(cls);
+const moveColor = (cls) => (!cls ? "#6ea8df" : isGoodMove(cls) ? "#7cc66e" : "#e0934a");
 
 function sDrop(from, to) {
   if (S_MODE === "setup") {
@@ -1834,15 +1854,17 @@ function sDrop(from, to) {
     renderSBoard();
     return;
   }
-  if (S_BUSY) return;
-  const uci = withPromotion(fenPieces(S_FEN), from, to);
-  if (!moveAllowed(S_FEN, uci)) { S_SEL = null; renderSBoard(); return; }
+  if (sLocked()) return;
+  const fen = sViewFen();
+  const uci = withPromotion(fenPieces(fen), from, to);
   S_SEL = null;
-  submitSandboxMove(uci);
+  renderSBoard();              // clears the selection and move hints
+  if (moveAllowed(fen, uci)) submitSandboxMove(uci);
 }
 
 function renderSandbox() {
   renderSBoard();
+  renderSHistory();
   const setup = S_MODE === "setup";
   $("sSetup").classList.toggle("hidden", !setup);
   $("sPlayCtl").classList.toggle("hidden", setup);
@@ -1854,12 +1876,27 @@ function updateSandboxBar() {
   if (S_MODE === "setup") {
     $("sTurn").textContent = "Place pieces, then press “Play from here”";
     $("sStatus").textContent = "";
+    $("sBrowse").classList.add("hidden");
     return;
   }
-  const w = S_FEN.split(" ")[1] === "w";
+  const fen = sViewFen();
+  const w = fen.split(" ")[1] === "w";
   $("sTurn").innerHTML =
     `<span class="turndot ${w ? "white" : "black"}"></span> ${w ? "White" : "Black"} to move`;
-  $("sFenOut").textContent = S_FEN;
+  $("sFenOut").textContent = fen;
+  const move = sViewMove();
+  $("sStatus").textContent = S_BUSY ? (S_ENGINE_OK ? "Grading…" : "") : move ? move.status : "";
+  // Undo takes back the latest move, so it's off while another one is on screen
+  // (but it can always cancel a move that's still being graded).
+  $("sUndo").disabled = sBrowsing() && !S_BUSY;
+  $("sUndo").title = $("sUndo").disabled ? "Go back to the current position to undo" : "";
+  $("sLive").disabled = S_BUSY;
+  $("sBrowse").classList.toggle("hidden", !sBrowsing());
+  if (sBrowsing()) {
+    const later = S_HIST.length - 1 - S_VIEW;
+    $("sBrowseText").innerHTML = `<b>Earlier position</b>, after ${esc(move.label)}. Playing a move here
+      replaces the ${later === 1 ? "move" : `${later} moves`} after it.`;
+  }
 }
 
 function sNote(msg) {
@@ -1873,9 +1910,10 @@ function sSquareClick(sq) {
     renderSBoard();
     return;
   }
-  if (S_BUSY) return;
-  const map = fenPieces(S_FEN);
-  const whiteToMove = S_FEN.split(" ")[1] === "w";
+  if (sLocked()) return;
+  const fen = sViewFen();
+  const map = fenPieces(fen);
+  const whiteToMove = fen.split(" ")[1] === "w";
   const own = (s) => map[s] && (map[s] === map[s].toUpperCase()) === whiteToMove;
   if (S_SEL === null) {
     if (!own(sq)) return;               // pick up a piece of the side to move
@@ -1884,7 +1922,7 @@ function sSquareClick(sq) {
   if (sq === S_SEL) { S_SEL = null; renderSBoard(); return; }
   if (own(sq)) { S_SEL = sq; renderSBoard(); return; }   // reselect
   const uci = withPromotion(map, S_SEL, sq);
-  if (!moveAllowed(S_FEN, uci)) { S_SEL = null; renderSBoard(); return; }
+  if (!moveAllowed(fen, uci)) { S_SEL = null; renderSBoard(); return; }
   submitSandboxMove(uci);
 }
 
@@ -1910,60 +1948,78 @@ function setupFen() {
 
 async function enterPlay() {
   const fen = setupFen();
+  const req = ++S_REQ;
   try {
     const r = await fetch("/api/board/validate?fen=" + encodeURIComponent(fen));
     const v = await r.json();
+    if (req !== S_REQ) return;
+    if (setupFen() !== fen) {  // edited since: this answer is for the old position
+      sNote("The board changed while it was being checked. Press Play from here again.");
+      return;
+    }
     if (!v.valid) { sNote("⚠ " + v.reason); return; }
     S_ENGINE_OK = !!v.engine_available;
-    S_MODE = "play"; S_FEN = fen; S_SEL = null; S_HIST = []; S_LAST = null; S_ARROWS = [];
-    renderSandbox(); renderSHistory();
+    S_MODE = "play"; S_FEN = fen; S_SEL = null; S_HIST = []; S_VIEW = null;
+    renderSandbox();
     if (v.game_over) sNote(v.game_over.text);
     else $("sFeedback").innerHTML = `<div class="hintnote">${
       S_ENGINE_OK ? "Make a move for either side — Stockfish grades each one."
         : "⚙ Stockfish isn't installed, so moves are applied but not graded."}</div>`;
   } catch (e) {
+    if (req !== S_REQ) return;
     sNote("⚠ " + e.message);
   }
 }
 
+// Edit the position on screen. The game stays in the move list until Play is pressed.
 function enterSetup() {
+  const fen = sViewFen();
+  sCancelPending();
   S_MODE = "setup";
-  S_MAP = fenPieces(S_FEN);
-  $("sSideSel").value = S_FEN.split(" ")[1] === "b" ? "b" : "w";
-  S_SEL = null;
+  S_MAP = fenPieces(fen);
+  $("sSideSel").value = fen.split(" ")[1] === "b" ? "b" : "w";
+  S_SEL = null; S_VIEW = null;
   renderSandbox();
+  if (S_HIST.length) $("sFeedback").innerHTML = `<div class="hintnote"><b>Play from here</b> starts a new
+    game and clears the moves below. To go back to your game instead, click one of its moves.</div>`;
+}
+
+// Forget a move that's still being graded; its reply is ignored.
+function sCancelPending() {
+  S_REQ++;
+  S_BUSY = false;
 }
 
 async function submitSandboxMove(uci) {
+  const req = ++S_REQ;
+  const branchAt = S_VIEW;     // playing from an earlier position?
+  const before = sViewFen();
   S_BUSY = true;
-  const before = S_FEN;
-  const whiteMoved = before.split(" ")[1] === "w";
-  $("sStatus").textContent = S_ENGINE_OK ? "Grading…" : "";
+  renderSHistory(); updateSandboxBar();
+  let g = null, problem = "";
   try {
     const r = await fetch(`/api/board/move?fen=${encodeURIComponent(before)}&move=${uci}`);
-    const g = await r.json();
-    if (!r.ok) {
-      sNote((g && g.detail) || "Illegal move — try again.");
-      S_SEL = null; renderSBoard();
-      return;
-    }
-    S_SEL = null;
-    S_FEN = g.new_fen;
-    const ok = !g.graded || ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(g.cls);
-    S_LAST = { from: g.uci.slice(0, 2), to: g.uci.slice(2, 4) };
-    // Only flag a weak move with an arrow; the highlight already shows the move.
-    S_ARROWS = ok ? [] : [{ ...S_LAST, color: "#e0934a" }];
-    renderSBoard();
-    renderSandboxFeedback(g, whiteMoved);
-    pushSHistory(g, before, whiteMoved);
-    updateSandboxBar();
-    if (g.game_over) $("sStatus").textContent = g.game_over.text;
-    else $("sStatus").textContent = g.check ? "Check!" : "";
+    g = await r.json();
+    if (!r.ok) problem = (g && g.detail) || "Illegal move — try again.";
   } catch (e) {
-    sNote("⚠ " + e.message);
-  } finally {
-    S_BUSY = false;
+    problem = "⚠ " + e.message;
   }
+  if (req !== S_REQ) return;   // cancelled, or the board has moved on
+  S_BUSY = false;
+  S_SEL = null;
+  if (problem) {
+    sNote(problem);
+    renderSandbox();
+    return;
+  }
+  // Only now that the move counts do the moves after the earlier position go.
+  if (branchAt !== null) S_HIST.length = branchAt + 1;
+  S_VIEW = null;
+  S_FEN = g.new_fen;
+  const whiteMoved = before.split(" ")[1] === "w";
+  renderSandboxFeedback(g, whiteMoved);
+  pushSHistory(g, before, whiteMoved);
+  renderSandbox();
 }
 
 function renderSandboxFeedback(g, whiteMoved) {
@@ -1995,22 +2051,44 @@ function pushSHistory(g, before, whiteMoved) {
     label: `${moveNo}${whiteMoved ? "." : "…"} ${g.san}`,
     cls: g.graded ? g.cls : null,
     fenBefore: before,
-    lastBefore: S_HIST.length ? S_HIST[S_HIST.length - 1].last : null,
+    fenAfter: g.new_fen,
     last: { from: g.uci.slice(0, 2), to: g.uci.slice(2, 4) },
+    over: !!g.game_over,
+    status: g.game_over ? g.game_over.text : g.check ? "Check!" : "",
     feedback: $("sFeedback").innerHTML,
   });
   renderSHistory();
 }
 
-function renderSHistory(selIdx = S_HIST.length - 1) {
-  $("sHistory").innerHTML = S_HIST.map((h, i) =>
-    `<span class="hmv${i === selIdx ? " on" : ""}" data-i="${i}">${
-      h.cls ? `<span class="ic cls-${esc(h.cls)}"></span>` : ""}${esc(h.label)}</span>`).join("");
-  $("sHistory").querySelectorAll(".hmv").forEach((el) => el.onclick = () => {
-    const h = S_HIST[+el.dataset.i];
-    $("sFeedback").innerHTML = h.feedback;
-    renderSHistory(+el.dataset.i);
-  });
+function renderSHistory() {
+  const box = $("sHistory");
+  const shown = S_MODE === "setup" ? -1 : S_VIEW === null ? S_HIST.length - 1 : S_VIEW;
+  // Redrawing replaces the buttons, so hand keyboard focus to the new one.
+  const focused = document.activeElement && box.contains(document.activeElement)
+    ? document.activeElement.dataset.i : null;
+  box.innerHTML = S_HIST.map((h, i) =>
+    `<button type="button" class="hmv${i === shown ? " on" : ""}${sBrowsing() && i > S_VIEW ? " later" : ""}" data-i="${i}"${
+      i === shown ? ' aria-current="true"' : ""}${S_BUSY ? " disabled" : ""}>${
+      h.cls ? `<span class="ic cls-${esc(h.cls)}"></span>` : ""}${esc(h.label)}</button>`).join("");
+  box.querySelectorAll(".hmv").forEach((el) => el.onclick = () => sShowMove(+el.dataset.i));
+  if (focused !== null) sFocusMove(+focused);
+}
+
+function sFocusMove(i) {
+  const el = $("sHistory").querySelector(`.hmv[data-i="${i}"]`);
+  if (el) el.focus({ preventScroll: true });
+}
+
+// Show the position after move i. The last move is the current position, where
+// play simply continues. Also the way back to the game from setup mode.
+function sShowMove(i) {
+  if (S_BUSY || !S_HIST[i]) return;
+  S_REQ++;                     // drop a "Play from here" check still under way
+  S_MODE = "play";
+  S_VIEW = i === S_HIST.length - 1 ? null : i;
+  S_SEL = null;
+  $("sFeedback").innerHTML = S_HIST[i].feedback;
+  renderSandbox();
 }
 
 function bindSandbox() {
@@ -2026,21 +2104,32 @@ function bindSandbox() {
   };
   $("sPlayBtn").onclick = enterPlay;
   $("sEdit").onclick = enterSetup;
+  $("sLive").onclick = () => {
+    sShowMove(S_HIST.length - 1);
+    sFocusMove(S_HIST.length - 1);   // this button is gone now
+  };
   $("sUndo").onclick = () => {
+    if (S_BUSY) {
+      sCancelPending();
+      S_SEL = null;
+      renderSandbox();
+      $("sFeedback").innerHTML = `<div class="hintnote">Move cancelled. It wasn't played.</div>`;
+      return;
+    }
+    if (sBrowsing()) return;
     const last = S_HIST.pop();
     if (!last) return;
     S_FEN = last.fenBefore;
-    S_SEL = null; S_LAST = last.lastBefore; S_ARROWS = [];
-    renderSBoard(); renderSHistory(); updateSandboxBar();
-    $("sStatus").textContent = "";
+    S_SEL = null;
+    renderSandbox();
     $("sFeedback").innerHTML = `<div class="hintnote">Move undone — it's ${
       S_FEN.split(" ")[1] === "w" ? "White" : "Black"}'s turn again.</div>`;
   };
   $("sFenOut").onclick = () => {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(S_FEN);
+      navigator.clipboard.writeText(sViewFen());
       $("sStatus").textContent = "FEN copied";
-      setTimeout(() => { if ($("sStatus").textContent === "FEN copied") $("sStatus").textContent = ""; }, 1200);
+      setTimeout(() => { if ($("sStatus").textContent === "FEN copied") updateSandboxBar(); }, 1200);
     }
   };
 }

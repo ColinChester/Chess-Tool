@@ -245,12 +245,15 @@ every restart.
 | `REPORT_CACHE_MAX` | `100` | Most finished reports kept in memory (least recently used dropped first; 10 min TTL). |
 | `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
 | `DEEP_JOB_WORKERS` | `1` | Bulk Stockfish jobs that may run at once, counting Deep reports and background pre-warming together. Extra Deep jobs queue, ahead of any pre-warming. |
+| `DEEP_QUEUE_MAX` | `8` | Deep reports that may wait for a free slot (at least 1). When that many are waiting, a new request still gets the statistical report, with a message to try Deep again shortly. |
+| `DEEP_QUEUE_PER_VISITOR` | `4` | How many of those may be waiting for the same visitor (at least 1). Visitors are told apart as for the rate limits, so set `RATE_LIMIT_TRUSTED_PROXIES` correctly. |
 | `WARM_QUEUE_MAX` | `4` | Pre-warming runs that may wait for a free slot; more are skipped. `0` pre-warms only when a slot is free. |
 | `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history, mistake deck). `off` disables profiles: nothing is stored. |
 | `ENGINE_THREADS` | number of CPUs | Threads for the review/grading engine; bulk analysis runs one fewer single-threaded process. Lower it on a small host. |
 | `ENGINE_HASH_MB` / `ENGINE_BULK_HASH_MB` | `256` / `64` | Stockfish hash table size (MB) for the review/grading engine and for each bulk process. |
 | `ENGINE_DEPTH` / `REVIEW_DEPTH` | `12` / `14` | Search depth for report analysis and for move-by-move reviews and grading. |
 | `MAX_DEPTH` | `20` | Deepest search a request may ask for with `depth=` (8 to 20); higher values are lowered to it, and it also caps `REVIEW_DEPTH`. Lower it on a public host. |
+| `ENGINE_SEARCH_TIMEOUT` | `120` | Seconds Stockfish may spend on one position before it is treated as hung and killed. The result is an error, never a shallower search. Keep it far above your slowest normal search: raise it for deep searches on a slow machine. |
 | `WARM_THRESHOLD` | `40` | Recent games analysed in the background (and in a Deep report). |
 | `RATE_LIMIT_REPORT` | `10` | Reports (`/api/report`) each visitor may request per minute. Reports call chess.com and start background engine work. |
 | `RATE_LIMIT_ENGINE` | `30` | Stockfish calls (review, drill grading, Board moves, trainer answers) per visitor per minute. |
@@ -272,12 +275,29 @@ Where an endpoint takes `depth` (8 to 20), it is lowered to the server's
 `MAX_DEPTH` and the response's `depth` says what was used. Left out, it is
 `REVIEW_DEPTH` (for `/api/board/move`, at most 12).
 
+If Stockfish takes longer than `ENGINE_SEARCH_TIMEOUT` on a position, it is
+killed and `/api/review`, `/api/practice/grade`, `/api/board/move` and
+`/api/trainer/answer` return 503 with a `detail` to show; the next request
+starts a new engine. A trainer card isn't rescheduled in that case. (If the
+answer is the card's stored engine move, it counts as correct without Stockfish.)
+
 - `GET /api/report?username=NAME&limit=60&time_class=blitz,rapid&engine=false`
   → `overall_skill`, `skills[]`, `overall`, `details`, `games[]`, `tips[]`, `player`,
   and `focus_habit` (`{key, label, kind, if_then, baseline_per_game,
   current_per_game, games_since_start, status, recent_wins[]}`, or `null` without
   engine data).
   Also kicks off background engine pre-warming for the user.
+  With `engine=true` and games still to analyse, this is the statistical report
+  plus `meta.deep`: `{job, status, total, cached}`, to follow with
+  `/api/deep-job`. If the Deep queue is full, `meta.deep` is instead
+  `{job, status: "queued", busy: true, error}`: nothing was queued, `error` says
+  so, and polling that `job` returns the same message as an error.
+- `GET /api/deep-job?job=JOB`
+  → `{job, status, total, cached}` plus `result` (the full report) once `status`
+  is `done`, or `error` if it is `error`. `status` starts as `queued`, then
+  `running`. A finished job can be collected for 30 minutes. If Stockfish keeps
+  hanging, the job stops early: the report covers the games already analysed, or
+  the job is an `error` if there are none.
 - `GET /api/engine-status?username=NAME`
   → `{available, state, total, cached, warming}` — how many recent games are
   engine-cached. `state` is `running`, `queued`, `ready` (all cached), `idle`

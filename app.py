@@ -355,7 +355,7 @@ def _start_deep_job(cache_key: str, analyzer: EngineAnalyzer, ctx: dict,
             evals = analyzer.analyze(ctx["parsed"])
             if not evals:
                 raise RuntimeError("Stockfish stopped responding. Please try again later."
-                                   if analyzer.gave_up else
+                                   if analyzer.timeouts else
                                    "Stockfish couldn't analyse any of these games.")
             result = _build_report(ctx, evals, time.time())
             # Cut short by a hanging engine: show it, but let the next load retry.

@@ -131,6 +131,7 @@ def api(monkeypatch):
     for name in ("_CACHE", "_GAMES", "_JOBS"):
         monkeypatch.setattr(app_module, name, BoundedTTLCache(20, ttl=600))
     monkeypatch.setattr(app_module, "_WARMING", {})
+    monkeypatch.setattr(app_module, "_ACTIVE_JOBS", {})
     monkeypatch.setattr(app_module, "_BULK", bulk.BulkQueue(
         slots=1, max_waiting_warm=1, max_waiting_deep=2, max_deep_per_visitor=2))
     return TestClient(app_module.app, raise_server_exceptions=False)
@@ -240,6 +241,20 @@ def test_permanent_hang_gives_up_instead_of_timing_out_on_every_game(
     workers = max(1, cpus - 1)
     assert len(uci.pids) <= engine.MAX_TIMEOUTS + workers - 1
     uci.assert_gone(uci.pids)
+
+
+def test_deep_job_whose_only_game_hangs_says_so(uci, api, monkeypatch):
+    """One timeout is too few to give up on, but it's still why there's no report."""
+    monkeypatch.setattr(app_module, "WARM_THRESHOLD", 1)
+    uci.hang(1)
+    monkeypatch.setattr(engine, "SEARCH_TIMEOUT", SHORT)
+    job = api.get("/api/report", params={"username": "a", "engine": True}
+                  ).json()["meta"]["deep"]["job"]
+    free = threading.Event()
+    app_module._BULK.submit_warm(free.set)
+    assert free.wait(WAIT)
+    view = api.get("/api/deep-job", params={"job": job}).json()
+    assert view["status"] == "error" and "stopped responding" in view["error"]
 
 
 def test_hung_deep_job_reports_it_and_frees_the_slot(uci, api, monkeypatch):

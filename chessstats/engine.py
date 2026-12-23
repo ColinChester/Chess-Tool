@@ -534,7 +534,9 @@ class GameEval:
 
 
 class EngineAnalyzer:
-    # True once `analyze` has left games out because the engine kept hanging.
+    # How many games timed out in the last `analyze`, and whether that made it
+    # leave the remaining ones out.
+    timeouts = 0
     gave_up = False
 
     def __init__(self, path: str, depth: int = 12, max_games: int = 30):
@@ -792,7 +794,7 @@ class EngineAnalyzer:
         once it's true, the games already in progress finish and the rest are
         left out. A game the engine fails on is skipped; after MAX_TIMEOUTS
         timeouts the rest are left out too, and `gave_up` is set."""
-        self.gave_up = False
+        self.timeouts, self.gave_up = 0, False
         results: Dict[str, GameEval] = {}
         todo: List[ParsedGame] = []
         for g in games[: self.max_games]:
@@ -813,10 +815,7 @@ class EngineAnalyzer:
             queue_lock = threading.Lock()
             results_lock = threading.Lock()
 
-            timeouts = 0
-
             def worker():
-                nonlocal timeouts
                 engine = None
                 try:
                     first = True
@@ -837,8 +836,8 @@ class EngineAnalyzer:
                                 engine = None
                             if isinstance(e, TimeoutError):
                                 with results_lock:
-                                    timeouts += 1
-                                    self.gave_up = timeouts >= MAX_TIMEOUTS
+                                    self.timeouts += 1
+                                    self.gave_up = self.timeouts >= MAX_TIMEOUTS
                             continue
                         with results_lock:
                             results[g.uuid] = ge

@@ -114,6 +114,7 @@ def sf(monkeypatch, tmp_path):
     for name in ("_CACHE", "_GAMES", "_JOBS"):
         monkeypatch.setattr(app_module, name, BoundedTTLCache(20, ttl=600))
     monkeypatch.setattr(app_module, "_WARMING", {})
+    monkeypatch.setattr(app_module, "_ACTIVE_JOBS", {})
     monkeypatch.setattr(app_module, "_BULK", queue_of())
     yield fake
     for user in "abcde":

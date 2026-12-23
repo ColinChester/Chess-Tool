@@ -170,6 +170,8 @@ deep run takes ~1–2 minutes (depth 12); **results are cached per game** in
 
 ## Setup & run
 
+Needs Python 3.11 or newer.
+
 ```bash
 git clone https://github.com/ColinChester/Chess-Tool.git && cd Chess-Tool
 python3 -m venv .venv && source .venv/bin/activate

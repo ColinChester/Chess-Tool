@@ -1,4 +1,31 @@
-fastapi==0.111.0
-uvicorn[standard]==0.30.1
-requests==2.32.3
-python-chess==1.999
+# Every package is pinned, so Render, CI and local installs get what was tested.
+# Needs Python 3.11 or newer.
+
+# Used directly by the app
+chess==1.11.2
+fastapi==0.165.2
+pydantic==2.14.4  # also pins pydantic-core, which must match it exactly
+requests==2.34.2
+uvicorn[standard]==0.56.0
+
+# Installed by the packages above. After changing one of those, compare with:
+#   printf 'chess<2\nfastapi\npydantic\nrequests\nuvicorn[standard]\n' | uv pip compile --universal --python-version 3.11 -
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.1
+h11==0.16.0
+httptools==0.9.0
+idna==3.21
+opentelemetry-api==1.46.1
+python-dotenv==1.2.4
+pyyaml==6.0.5
+starlette==1.11.2
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+urllib3==2.8.1
+uvloop==0.24.0; platform_python_implementation != "PyPy" and sys_platform != "cygwin" and sys_platform != "win32"
+watchfiles==1.3.0
+websockets==17.4

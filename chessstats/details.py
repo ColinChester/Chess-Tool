@@ -537,7 +537,7 @@ def time_detail(games: List[ParsedGame]) -> Dict:
     interp = []
     if not timed:
         interp.append(_neut("No live games",
-            "Time management is measured on live games only, and there are none here. "
+            "Time management needs live games with clock data, and there are none here. "
             "Daily games are left out because their clocks run for days."))
     elif flagged:
         interp.append(_bad("Flagging",

@@ -82,3 +82,27 @@ def test_accuracies_follow_user_color():
 def test_parse_game_rejects_other_users_and_missing_pgn():
     assert parse_game(raw_game(), "carol") is None
     assert parse_game(raw_game(pgn=""), "alice") is None
+
+
+def _pgn_of_length(plies):
+    """Knights shuffling back and forth, cut off after `plies` half-moves."""
+    sans = (["Nf3", "Nf6", "Ng1", "Ng8"] * 10)[:plies]
+    return "\n" + " ".join(f"{i // 2 + 1}. {s}" if i % 2 == 0 else s
+                           for i, s in enumerate(sans)) + " *\n"
+
+
+@pytest.mark.parametrize("plies,expected", [(29, False), (30, True)])
+def test_reached_move15_needs_thirty_plies(plies, expected):
+    pg = parse_game(raw_game(pgn=_pgn_of_length(plies)), "alice")
+    assert pg.total_plies == plies
+    assert pg.reached_move15 is expected
+
+
+@pytest.mark.parametrize("extra,expected", [
+    ({}, True),
+    ({"time_class": "daily", "time_control": "1/86400"}, False),
+    ({"time_control": None}, False),
+    ({"time_class": None, "time_control": None}, False),
+])
+def test_has_live_clock_from_raw_game(extra, expected):
+    assert parse_game(raw_game(**extra), "alice").has_live_clock is expected

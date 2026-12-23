@@ -38,9 +38,17 @@ services:
         value: "10"
       - key: WARM_THRESHOLD
         value: "10"
+      # Kill Stockfish if one position takes this many seconds. Normal searches
+      # at these depths take a second or two here at most.
+      - key: ENGINE_SEARCH_TIMEOUT
+        value: "60"
       # One bulk engine job at a time (Deep reports and pre-warming together),
-      # with a short queue of warm runs behind it.
+      # with a short queue of Deep reports, one per visitor, and of warm runs.
       - key: DEEP_JOB_WORKERS
+        value: "1"
+      - key: DEEP_QUEUE_MAX
+        value: "3"
+      - key: DEEP_QUEUE_PER_VISITOR
         value: "1"
       - key: WARM_QUEUE_MAX
         value: "2"

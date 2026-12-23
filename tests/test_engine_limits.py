@@ -98,6 +98,11 @@ class FakeProcess:
     close = quit
 
 
+def queue_of(slots=1, warm=1, deep=2, per_visitor=3):
+    return bulk.BulkQueue(slots=slots, max_waiting_warm=warm, max_waiting_deep=deep,
+                          max_deep_per_visitor=per_visitor)
+
+
 @pytest.fixture
 def sf(monkeypatch, tmp_path):
     fake = FakeStockfish()
@@ -109,9 +114,9 @@ def sf(monkeypatch, tmp_path):
     for name in ("_CACHE", "_GAMES", "_JOBS"):
         monkeypatch.setattr(app_module, name, BoundedTTLCache(20, ttl=600))
     monkeypatch.setattr(app_module, "_WARMING", {})
-    monkeypatch.setattr(app_module, "_BULK", bulk.BulkQueue(slots=1, max_waiting_warm=1))
+    monkeypatch.setattr(app_module, "_BULK", queue_of())
     yield fake
-    for user in "abcd":
+    for user in "abcde":
         fake.gate(user).set()
     drain()
 
@@ -132,8 +137,9 @@ def drain():
     assert done.wait(WAIT)
 
 
-def report(api, user, deep=False):
-    r = api.get("/api/report", params={"username": user, "engine": deep})
+def report(api, user, deep=False, visitor=None):
+    r = api.get("/api/report", params={"username": user, "engine": deep},
+                headers={"X-Forwarded-For": visitor} if visitor else {})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -207,6 +213,169 @@ def test_deep_job_is_not_cut_short_by_another_deep_job(api, sf):
     assert sf.order == ["a-0", "a-1", "b-0", "b-1"]
 
 
+# -- how many Deep jobs may wait --------------------------------------------------
+
+def deep_view(api, job_id):
+    return api.get("/api/deep-job", params={"job": job_id}).json()
+
+
+def fill_queue(api, sf):
+    """a is running; b and c wait, which is as many as may."""
+    jobs = {u: report(api, u, deep=True)["meta"]["deep"] for u in "abc"}
+    assert sf.next_started() == "a-0"
+    return jobs
+
+
+def test_full_queue_still_gives_the_quick_report(api, sf):
+    fill_queue(api, sf)
+    data = report(api, "d", deep=True)
+    assert data["engine_used"] is False
+    assert data["overall"]["games"] == 2
+    deep = data["meta"]["deep"]
+    # What app.js needs: "queued" shows "queued behind other requests" at first,
+    # and its first poll of this id must then explain and stop the polling.
+    assert deep["status"] == "queued" and deep["busy"] is True
+    view = deep_view(api, deep["job"])
+    assert view["status"] == "error"
+    assert "busy" in view["error"] and "try again" in view["error"]
+    assert deep["error"] == view["error"]
+    for user in "abcd":
+        sf.gate(user).set()
+    drain()
+    assert not any(name.startswith("d-") for name in sf.order)
+
+
+def test_joining_a_running_or_waiting_job_works_when_the_queue_is_full(api, sf):
+    jobs = fill_queue(api, sf)
+    for user in "abc":
+        again = report(api, user, deep=True)["meta"]["deep"]
+        assert again["job"] == jobs[user]["job"]
+        assert "busy" not in again
+
+
+def test_refused_job_leaves_nothing_behind_and_can_be_retried(api, sf):
+    fill_queue(api, sf)
+    report(api, "d", deep=True)
+    assert len(app_module._JOBS) == 0
+    assert len(app_module._ACTIVE_JOBS) == 3
+    assert len(app_module._CACHE) == 0
+    for user in "abcd":
+        sf.gate(user).set()
+    drain()
+    deep = report(api, "d", deep=True)["meta"].get("deep")
+    assert deep is None or "busy" not in deep
+    drain()
+    assert sf.order[-2:] == ["d-0", "d-1"]
+
+
+def test_one_visitor_cannot_fill_the_queue(api, sf, monkeypatch):
+    monkeypatch.setattr(app_module, "TRUSTED_PROXIES", 1)
+    monkeypatch.setattr(app_module, "_BULK", queue_of(deep=2, per_visitor=1))
+    for user in "ab":                                   # one running, one waiting
+        assert "busy" not in report(api, user, deep=True, visitor="1.1.1.1")["meta"]["deep"]
+    # A forged entry to the left of the proxy's doesn't make a new visitor.
+    refused = report(api, "c", deep=True, visitor="9.9.9.9, 1.1.1.1")["meta"]["deep"]
+    assert refused["busy"] is True
+    assert "already" in deep_view(api, refused["job"])["error"]
+    assert "busy" not in report(api, "d", deep=True, visitor="2.2.2.2")["meta"]["deep"]
+    # Joining someone else's job doesn't count against anyone.
+    assert "busy" not in report(api, "d", deep=True, visitor="1.1.1.1")["meta"]["deep"]
+
+
+def test_visitor_may_queue_again_once_their_job_starts():
+    q = queue_of(deep=5, per_visitor=1)
+    gates = [threading.Event() for _ in range(3)]
+    started = queue.Queue()
+
+    def job(n):
+        def run():
+            started.put(n)
+            assert gates[n].wait(WAIT)
+        return run
+
+    q.submit_deep(job(0), "v")
+    assert started.get(timeout=WAIT) == 0
+    q.submit_deep(job(1), "v")
+    with pytest.raises(bulk.VisitorQueueFull):
+        q.submit_deep(job(2), "v")
+    gates[0].set()
+    assert started.get(timeout=WAIT) == 1
+    q.submit_deep(job(2), "v")
+    gates[1].set()
+    gates[2].set()
+    assert started.get(timeout=WAIT) == 2
+
+
+def test_waiting_job_is_not_forgotten_however_long_it_takes(api, sf, monkeypatch):
+    """Jobs used to expire 30 minutes after they were requested, and could be
+    evicted by newer ones, even while waiting or running."""
+    monkeypatch.setattr(app_module, "_JOBS", BoundedTTLCache(1, ttl=1800))
+    jobs = fill_queue(api, sf)
+    now = time.time()
+    with monkeypatch.context() as m:
+        m.setattr("chessstats.cache.time.time", lambda: now + 7200)
+        assert deep_view(api, jobs["a"]["job"])["status"] == "running"
+        assert deep_view(api, jobs["c"]["job"])["status"] == "queued"
+        for user in "abc":
+            sf.gate(user).set()
+        drain()
+        # The 30 minutes to collect a result start when it is finished.
+        assert deep_view(api, jobs["c"]["job"])["status"] == "done"
+    assert app_module._ACTIVE_JOBS == {}
+
+
+def test_deep_job_without_any_analysed_game_is_an_error_and_not_cached(api, sf, monkeypatch):
+    def crash(self, process, g):
+        raise chess.engine.EngineTerminatedError("died")
+
+    real = sf.analyzer
+
+    def broken(**kw):
+        a = real(**kw)
+        a._eval_game = crash.__get__(a)
+        return a
+
+    monkeypatch.setattr(sf, "analyzer", broken)
+    job = report(api, "a", deep=True)["meta"]["deep"]["job"]
+    drain()
+    assert deep_view(api, job)["status"] == "error"
+    assert len(app_module._CACHE) == 0
+
+
+def test_deep_report_cut_short_by_a_hanging_engine_is_shown_but_not_cached(
+        api, sf, monkeypatch):
+    class ThreeGames(FakeClient):
+        def recent_games(self, username, limit=60, time_classes=None):
+            return [raw_game(white=username, uuid=f"{username}-{i}") for i in range(3)]
+
+    monkeypatch.setattr(app_module, "client", ThreeGames())
+    real = sf.analyzer
+
+    def hangs_after_one_game(**kw):
+        a = real(**kw)
+        evaluate = a._eval_game
+
+        def eval_game(process, g):
+            if g.uuid != "a-0":
+                raise engine.EngineTimeout("hung")
+            return evaluate(process, g)
+
+        a._eval_game = eval_game
+        return a
+
+    monkeypatch.setattr(sf, "analyzer", hangs_after_one_game)
+    sf.gate("a").set()
+    first = report(api, "a", deep=True)
+    drain()
+    view = deep_view(api, first["meta"]["deep"]["job"])
+    assert view["status"] == "done"
+    assert view["result"]["meta"]["engine_games"] == 1
+    monkeypatch.setattr(sf, "analyzer", real)
+    report(api, "a", deep=True)                 # not answered from the cache
+    drain()
+    assert sf.order == ["a-0", "a-1", "a-2"]
+
+
 # -- slots come back after errors ---------------------------------------------
 
 def test_failed_warm_run_frees_its_slot(api, sf):
@@ -235,7 +404,7 @@ def test_failed_deep_job_reports_the_error_and_frees_its_slot(api, sf, error):
 
 
 def test_queue_survives_a_job_that_raises():
-    q = bulk.BulkQueue(slots=1, max_waiting_warm=1)
+    q = queue_of()
     hold, done = threading.Event(), threading.Event()
 
     def bad():
@@ -263,7 +432,7 @@ def no_threads(monkeypatch):
 
 
 def test_slot_is_returned_if_its_thread_cannot_start(no_threads):
-    q = bulk.BulkQueue(slots=1, max_waiting_warm=0)
+    q = queue_of(warm=0)
     with pytest.raises(RuntimeError):
         q.submit_deep(lambda: None)
     no_threads.undo()
@@ -274,7 +443,7 @@ def test_slot_is_returned_if_its_thread_cannot_start(no_threads):
 
 def test_job_submitted_while_another_thread_fails_to_start_still_runs(monkeypatch):
     """The second job must not queue behind a slot that is about to vanish."""
-    q = bulk.BulkQueue(slots=1, max_waiting_warm=0)
+    q = queue_of(warm=0)
     done = threading.Event()
     second = threading.Thread(target=lambda: q.submit_deep(done.set), daemon=True)
 

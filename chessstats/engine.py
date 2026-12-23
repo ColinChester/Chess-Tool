@@ -53,6 +53,24 @@ _CPUS = _env_int("ENGINE_THREADS", os.cpu_count() or 2)
 _SHARED_HASH_MB = _env_int("ENGINE_HASH_MB", 256)
 _BULK_HASH_MB = _env_int("ENGINE_BULK_HASH_MB", 64)
 
+# Seconds one search may take before Stockfish counts as hung and is killed.
+# Searches normally end at their depth, so this is far above any real one.
+SEARCH_TIMEOUT = _env_int("ENGINE_SEARCH_TIMEOUT", 120)
+# Seconds Stockfish may take to start, and to exit when asked to.
+START_TIMEOUT = 10
+# A bulk run gives up on its remaining games after this many timeouts: one can
+# be bad luck, but an engine that keeps hanging would use the full time limit
+# on every game.
+MAX_TIMEOUTS = 2
+
+
+class EngineTimeout(TimeoutError):
+    """Stockfish didn't finish a search in SEARCH_TIMEOUT and was killed."""
+
+
+# What a visitor is told when that happens to their review or move.
+TIMEOUT_MESSAGE = "Stockfish took too long and was stopped. Please try again."
+
 
 class _FairLock:
     """A lock handed to waiters in arrival order. With a plain Lock, a review
@@ -515,6 +533,9 @@ class GameEval:
 
 
 class EngineAnalyzer:
+    # True once `analyze` has left games out because the engine kept hanging.
+    gave_up = False
+
     def __init__(self, path: str, depth: int = 12, max_games: int = 30):
         import chess.engine  # lazy so the package imports without the binary
         self.path = path
@@ -535,12 +556,60 @@ class EngineAnalyzer:
 
     # -- engine processes --------------------------------------------------
     def _open(self, threads: int, hash_mb: int):
-        engine = self._chess_engine.SimpleEngine.popen_uci(self.path)
+        engine = self._chess_engine.SimpleEngine.popen_uci(
+            self.path, timeout=START_TIMEOUT)
         try:
             engine.configure({"Threads": threads, "Hash": hash_mb})
         except Exception:
             pass  # engine build without these options; run with its defaults
         return engine
+
+    def _stop(self, engine) -> None:
+        """Kill the engine process, whatever state it is in."""
+        try:
+            engine.close()
+        except Exception:
+            pass
+
+    def _quit(self, engine) -> None:
+        """Let the engine exit by itself, or kill it if it doesn't."""
+        try:
+            engine.quit()
+        except Exception:
+            pass
+        finally:
+            self._stop(engine)
+
+    def _search(self, engine, board: chess.Board, depth: int):
+        """Search `board` to `depth`. If that takes longer than SEARCH_TIMEOUT,
+        kills the engine and raises EngineTimeout.
+
+        python-chess has no timeout for a search limited by depth alone. A
+        `Limit(time=...)` would give it one, but would also make a slow search
+        return a shallower result that looks complete, so the engine is stopped
+        from outside instead: killing it makes `analyse` raise."""
+        # Whichever takes this first decides: the search ended, or it timed out.
+        decided = threading.Lock()
+
+        def expire():
+            if decided.acquire(blocking=False):
+                self._stop(engine)
+
+        timer = threading.Timer(SEARCH_TIMEOUT, expire)
+        timer.daemon = True
+        timer.start()
+        error = None
+        try:
+            info = engine.analyse(board, self._chess_engine.Limit(depth=depth))
+        except Exception as e:
+            error = e
+        finally:
+            timer.cancel()
+        if not decided.acquire(blocking=False):
+            raise EngineTimeout("Stockfish stopped responding") from error
+        if error is not None:
+            raise error
+        return info
 
     @contextmanager
     def _shared_engine(self):
@@ -556,10 +625,7 @@ class EngineAnalyzer:
             try:
                 yield _SHARED_ENGINE
             except Exception:
-                try:
-                    _SHARED_ENGINE.close()
-                except Exception:
-                    pass
+                self._stop(_SHARED_ENGINE)
                 _SHARED_ENGINE = None
                 raise
 
@@ -589,7 +655,7 @@ class EngineAnalyzer:
             if outcome is None or outcome.winner is None:
                 return 0
             return CLAMP if outcome.winner == chess.WHITE else -CLAMP
-        info = engine.analyse(board, self._chess_engine.Limit(depth=self.depth))
+        info = self._search(engine, board, self.depth)
         score = info["score"].white().score(mate_score=CLAMP)
         return int(score) if score is not None else 0
 
@@ -600,7 +666,7 @@ class EngineAnalyzer:
             if outcome is None or outcome.winner is None:
                 return 0, None, []
             return (CLAMP if outcome.winner == chess.WHITE else -CLAMP), None, []
-        info = engine.analyse(board, self._chess_engine.Limit(depth=self.depth))
+        info = self._search(engine, board, self.depth)
         ws = info["score"].white()
         sc = ws.score(mate_score=CLAMP)
         return (int(sc) if sc is not None else 0), ws.mate(), list(info.get("pv", []))[:6]
@@ -723,7 +789,9 @@ class EngineAnalyzer:
         """Return {uuid: GameEval} for up to `max_games` games, using the cache.
         `should_stop` is checked before each uncached game after the first;
         once it's true, the games already in progress finish and the rest are
-        left out."""
+        left out. A game the engine fails on is skipped; after MAX_TIMEOUTS
+        timeouts the rest are left out too, and `gave_up` is set."""
+        self.gave_up = False
         results: Dict[str, GameEval] = {}
         todo: List[ParsedGame] = []
         for g in games[: self.max_games]:
@@ -744,25 +812,32 @@ class EngineAnalyzer:
             queue_lock = threading.Lock()
             results_lock = threading.Lock()
 
+            timeouts = 0
+
             def worker():
-                engine = self._open(threads=1, hash_mb=_BULK_HASH_MB)
+                nonlocal timeouts
+                engine = None
                 try:
                     first = True
-                    while first or not should_stop():
+                    while (first or not should_stop()) and not self.gave_up:
                         first = False
                         with queue_lock:
                             g = next(queue, None)
                         if g is None:
                             return
                         try:
+                            if engine is None:
+                                engine = self._open(threads=1, hash_mb=_BULK_HASH_MB)
                             ge = self._eval_game(engine, g)
-                        except Exception:
-                            # Skip the game; respawn in case the process died.
-                            try:
-                                engine.close()
-                            except Exception:
-                                pass
-                            engine = self._open(threads=1, hash_mb=_BULK_HASH_MB)
+                        except Exception as e:
+                            # Skip the game; the next one gets a new process.
+                            if engine is not None:
+                                self._stop(engine)
+                                engine = None
+                            if isinstance(e, TimeoutError):
+                                with results_lock:
+                                    timeouts += 1
+                                    self.gave_up = timeouts >= MAX_TIMEOUTS
                             continue
                         with results_lock:
                             results[g.uuid] = ge
@@ -771,7 +846,8 @@ class EngineAnalyzer:
                         except Exception:
                             pass
                 finally:
-                    engine.quit()
+                    if engine is not None:
+                        self._quit(engine)
 
             threads = [threading.Thread(target=worker, daemon=True)
                        for _ in range(workers)]
@@ -819,7 +895,7 @@ class EngineAnalyzer:
                 pvs.append([])
             else:
                 with self._shared_engine() as engine:
-                    info = engine.analyse(board, self._chess_engine.Limit(depth=depth))
+                    info = self._search(engine, board, depth)
                 white_score = info["score"].white()
                 sc = white_score.score(mate_score=CLAMP)
                 white_eval.append(int(sc) if sc is not None else 0)
@@ -989,7 +1065,7 @@ class EngineAnalyzer:
         mover_white = board.turn == chess.WHITE
         try:
             with self._shared_engine() as engine:
-                info = engine.analyse(board, self._chess_engine.Limit(depth=depth))
+                info = self._search(engine, board, depth)
                 before = info["score"].white().score(mate_score=CLAMP) or 0
                 pv = list(info.get("pv", []))
                 best = pv[0] if pv else None
@@ -1010,12 +1086,14 @@ class EngineAnalyzer:
                 mate_before = info["score"].white().mate()
                 before_board = board.copy()
                 board.push(move)
-                info2 = engine.analyse(board, self._chess_engine.Limit(depth=depth))
+                info2 = self._search(engine, board, depth)
                 after = info2["score"].white().score(mate_score=CLAMP) or 0
                 mate_after = info2["score"].white().mate()
                 opp_pv = list(info2.get("pv", []))[:6]
-        except (self._chess_engine.EngineError, TimeoutError, OSError):
-            # The shared engine is recreated on the next request.
+        # The shared engine is recreated on the next request.
+        except TimeoutError:
+            return {"error": TIMEOUT_MESSAGE, "engine_failed": True, "timed_out": True}
+        except (self._chess_engine.EngineError, OSError):
             return {"error": "The engine couldn't analyse that position.",
                     "engine_failed": True}
 

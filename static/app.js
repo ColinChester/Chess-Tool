@@ -1011,6 +1011,7 @@ function wireBoard(el) {
     d.ghost.remove();
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 0);
+    if (!d.pc.isConnected) return;      // the board was redrawn mid-drag: not a move any more
     const sq = e.type === "pointerup" ? squareAt(el, e) : null;
     const to = sq ? sq.dataset.sq : null;
     const b = el._board;
@@ -1788,13 +1789,15 @@ let S_VIEW = null;       // index in S_HIST of the earlier move on screen, or nu
 let S_SEL = null;        // selected from-square in play mode
 let S_BUSY = false, S_ENGINE_OK = true;   // S_BUSY: a move is being graded
 let S_REQ = 0;           // bumped to drop the reply to a request that no longer applies
-let S_HIST = [];         // {label, cls, fenBefore, fenAfter, last, status, feedback}
+let S_HIST = [];         // {label, cls, fenBefore, fenAfter, last, status, over, feedback}
 
 // Looking back at an earlier move? Moves are played from the position on screen.
 const sBrowsing = () => S_MODE === "play" && S_VIEW !== null;
 const sViewFen = () => (S_VIEW === null ? S_FEN : S_HIST[S_VIEW].fenAfter);
 // The move that led to the position on screen (undefined before the first move).
 const sViewMove = () => S_HIST[S_VIEW === null ? S_HIST.length - 1 : S_VIEW];
+// No moves while one is being graded, or once the game on screen has ended.
+const sLocked = () => S_BUSY || !!(sViewMove() && sViewMove().over);
 
 function initSandbox() {
   if (S_INIT) return;
@@ -1831,7 +1834,7 @@ function renderSBoard() {
     last: move ? move.last : null,
     onSquare: sSquareClick,
     onDrop: sDrop,
-    canDrag: (sq) => setup || (!S_BUSY && !!map[sq] && (map[sq] === map[sq].toUpperCase()) === whiteToMove),
+    canDrag: (sq) => setup || (!sLocked() && !!map[sq] && (map[sq] === map[sq].toUpperCase()) === whiteToMove),
   });
   // An earlier move always gets an arrow. The latest one only if it was weak:
   // the highlight already shows it.
@@ -1851,12 +1854,12 @@ function sDrop(from, to) {
     renderSBoard();
     return;
   }
-  if (S_BUSY) return;
+  if (sLocked()) return;
   const fen = sViewFen();
   const uci = withPromotion(fenPieces(fen), from, to);
   S_SEL = null;
-  if (!moveAllowed(fen, uci)) { renderSBoard(); return; }
-  submitSandboxMove(uci);
+  renderSBoard();              // clears the selection and move hints
+  if (moveAllowed(fen, uci)) submitSandboxMove(uci);
 }
 
 function renderSandbox() {
@@ -1907,7 +1910,7 @@ function sSquareClick(sq) {
     renderSBoard();
     return;
   }
-  if (S_BUSY) return;
+  if (sLocked()) return;
   const fen = sViewFen();
   const map = fenPieces(fen);
   const whiteToMove = fen.split(" ")[1] === "w";
@@ -1950,6 +1953,10 @@ async function enterPlay() {
     const r = await fetch("/api/board/validate?fen=" + encodeURIComponent(fen));
     const v = await r.json();
     if (req !== S_REQ) return;
+    if (setupFen() !== fen) {  // edited since: this answer is for the old position
+      sNote("The board changed while it was being checked. Press Play from here again.");
+      return;
+    }
     if (!v.valid) { sNote("⚠ " + v.reason); return; }
     S_ENGINE_OK = !!v.engine_available;
     S_MODE = "play"; S_FEN = fen; S_SEL = null; S_HIST = []; S_VIEW = null;
@@ -2046,6 +2053,7 @@ function pushSHistory(g, before, whiteMoved) {
     fenBefore: before,
     fenAfter: g.new_fen,
     last: { from: g.uci.slice(0, 2), to: g.uci.slice(2, 4) },
+    over: !!g.game_over,
     status: g.game_over ? g.game_over.text : g.check ? "Check!" : "",
     feedback: $("sFeedback").innerHTML,
   });

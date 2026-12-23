@@ -74,22 +74,22 @@ def _expect_live(page) -> None:
     expect(page.locator("#sboard.browsing")).to_have_count(0)
 
 
-class HeldMoves:
-    """Holds /api/board/move requests so a test can answer them when it likes."""
+class Held:
+    """Holds /api/board/<name> requests so a test can answer them when it likes."""
 
-    def __init__(self, page):
-        self.page, self.routes = page, []
-        page.route("**/api/board/move*", lambda route: self.routes.append(route))
+    def __init__(self, page, name: str = "move"):
+        self.page, self.routes, self.url = page, [], f"**/api/board/{name}*"
+        page.route(self.url, lambda route: self.routes.append(route))
 
     def wait(self, n: int = 1):
         for _ in range(100):
             if len(self.routes) >= n:
                 return
             self.page.wait_for_timeout(20)
-        raise AssertionError(f"expected {n} move request(s), saw {len(self.routes)}")
+        raise AssertionError(f"expected {n} request(s), saw {len(self.routes)}")
 
     def release(self, i: int = 0) -> None:
-        with self.page.expect_response("**/api/board/move*"):
+        with self.page.expect_response(self.url):
             self.routes[i].continue_()
         self.page.wait_for_timeout(50)
 
@@ -233,7 +233,7 @@ def test_undo_is_off_while_looking_back(page):
 
 def test_history_is_locked_while_a_move_is_graded(page):
     _start(page)
-    held = HeldMoves(page)
+    held = Held(page)
     _chip(page, 1).click()
     _sq(page, "d2").click()
     _sq(page, "d4").click()
@@ -249,7 +249,7 @@ def test_history_is_locked_while_a_move_is_graded(page):
 
 def test_undo_cancels_a_move_still_being_graded(page):
     _start(page)
-    held = HeldMoves(page)
+    held = Held(page)
     _chip(page, 1).click()
     _sq(page, "d2").click()
     _sq(page, "d4").click()
@@ -264,7 +264,7 @@ def test_undo_cancels_a_move_still_being_graded(page):
 
 def test_reply_to_a_cancelled_move_does_not_unlock_the_next_one(page):
     _start(page, [])
-    held = HeldMoves(page)
+    held = Held(page)
     _sq(page, "e2").click()
     _sq(page, "e4").click()
     held.wait(1)
@@ -281,7 +281,7 @@ def test_reply_to_a_cancelled_move_does_not_unlock_the_next_one(page):
 
 def test_editing_the_board_cancels_a_move_still_being_graded(page):
     _start(page)
-    held = HeldMoves(page)
+    held = Held(page)
     _sq(page, "f1").click()
     _sq(page, "c4").click()
     held.wait()
@@ -321,6 +321,55 @@ def test_clicking_a_move_in_setup_returns_to_the_game(page):
     _expect_fen(page, live)
 
 
+def _press_play_and_hold_the_reply(page) -> Held:
+    page.locator("#sEdit").click()
+    held = Held(page, "validate")
+    page.locator("#sPlayBtn").click()
+    held.wait()
+    return held
+
+
+def test_late_play_reply_does_not_discard_newer_edits(page):
+    _start(page)
+    held = _press_play_and_hold_the_reply(page)
+    _sq(page, "a2").click()                 # take the pawn off
+    held.release()
+    expect(page.locator("#sModeLabel")).to_have_text("Setup")
+    expect(_sq(page, "a2").locator(".pc")).to_have_count(0)
+    expect(page.locator("#sFeedback")).to_contain_text("again")
+    _expect_line(page, LINE)
+
+    page.unroute("**/api/board/validate*")
+    page.locator("#sPlayBtn").click()
+    expect(page.locator("#sPlayCtl")).to_be_visible()
+    expect(_sq(page, "a2").locator(".pc")).to_have_count(0)
+
+
+def test_drag_begun_in_setup_does_not_become_a_move(page):
+    _start(page, [])
+    held = _press_play_and_hold_the_reply(page)
+    _sq(page, "e2").hover()
+    page.mouse.down()
+    _sq(page, "e3").hover()
+    held.release()
+    expect(page.locator("#sPlayCtl")).to_be_visible()
+    _sq(page, "e4").hover()
+    page.mouse.up()
+    page.wait_for_timeout(200)
+    expect(page.locator("#sHistory .hmv")).to_have_count(0)
+    expect(page.locator(".pc.ghost")).to_have_count(0)
+    _play_move(page, "e2", "e4")            # the board still works
+
+
+def test_late_play_reply_does_not_clear_a_game_gone_back_to(page):
+    _start(page)
+    held = _press_play_and_hold_the_reply(page)
+    _chip(page, 1).click()
+    held.release()
+    _expect_line(page, LINE)
+    _expect_fen(page, AFTER_E5)
+
+
 # ---- game over and check ----
 
 def test_game_over_shows_again_after_looking_back(page):
@@ -335,6 +384,17 @@ def test_game_over_shows_again_after_looking_back(page):
     expect(page.locator("#sFeedback")).to_contain_text("Checkmate")
 
 
+def test_finished_game_ignores_moves_and_keeps_its_result(page):
+    _start(page, FOOLS_MATE)
+    held = Held(page)
+    _sq(page, "e2").click()
+    _sq(page, "e4").click()
+    _sq(page, "d2").locator(".pc").drag_to(_sq(page, "d4"))
+    page.wait_for_timeout(200)
+    assert held.routes == []
+    expect(page.locator("#sFeedback")).to_contain_text("Checkmate")
+
+
 def test_play_on_from_before_the_game_ended(page):
     _start(page, FOOLS_MATE)
     _chip(page, 1).click()
@@ -345,10 +405,22 @@ def test_play_on_from_before_the_game_ended(page):
     _play_move(page, "g8", "f6")
 
 
+def test_dropped_move_leaves_no_hints_while_it_is_graded(page):
+    _start(page)
+    held = Held(page)
+    _sq(page, "f1").click()
+    expect(page.locator("#sboard .sq.tgt").first).to_be_visible()
+    _sq(page, "f1").locator(".pc").drag_to(_sq(page, "c4"))
+    held.wait()
+    expect(page.locator("#sboard .sq.tgt, #sboard .sq.psel")).to_have_count(0)
+    held.release()
+    _expect_line(page, [*LINE, "3. Bc4"])
+
+
 # ---- graded moves ----
 
 def test_arrow_colour_follows_the_grade(page):
-    grades = iter(["Best", "Blunder", "Good"])
+    grades = iter(["Best", "Blunder", "Good", "Mistake"])
 
     def grade(route):
         res = route.fetch()
@@ -360,6 +432,9 @@ def test_arrow_colour_follows_the_grade(page):
     page.route("**/api/board/move*", grade)
     _start(page, MOVES[:3])
     line = page.locator("#sboard svg.arrows line")
+    expect(line).to_have_count(0)           # a good latest move needs no arrow
+    _play_move(page, "b8", "c6")
+    assert _arrow(page) == ["b8", "c6"]     # a weak one gets it
     _chip(page, 0).click()
     good = line.get_attribute("stroke")
     _chip(page, 1).click()

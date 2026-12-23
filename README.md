@@ -127,7 +127,11 @@ it again in ten minutes. Cards for your current focus habit come up first.
 A **Board** tab is a free-form analysis board: set up any position with
 drag-and-drop pieces (or paste a FEN), pick the side to move, then play it out
 with full legal-move validation and game-over detection (checkmate, stalemate,
-insufficient material, etc.).
+insufficient material, etc.). Click any move in the list to see the position after
+it, with an arrow for the move; **Back to current position** returns you to the end
+of the line. Playing a move from an earlier position replaces the moves after it,
+and a note under the board says so while you look back. **Undo** also cancels a
+move that is still being graded.
 
 ### Background pre-warming
 

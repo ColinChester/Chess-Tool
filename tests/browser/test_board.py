@@ -49,18 +49,21 @@ def test_board_play_history_flip_and_undo(page):
     expect(page.locator("#sHistory .hmv")).to_have_count(4)
     expect(page.locator("#sFeedback")).to_contain_text("Nc6 played.")
 
-    # Clicking an earlier move highlights it and recalls its feedback; clicking the
-    # last move returns focus to the current move.
+    # Clicking an earlier move shows the position after it, with its feedback;
+    # clicking the last move returns to the current position.
     move2 = page.locator("#sHistory .hmv").nth(1)
     expect(move2).to_contain_text("e5")
     move2.click()
     expect(move2).to_have_class("hmv on")
     expect(page.locator("#sFeedback")).to_contain_text("e5 played.")
+    expect(_sq(page, "f3").locator(".pc")).to_have_count(0)
+    expect(_sq(page, "b8").locator(".pc")).to_be_visible()
 
     move4 = page.locator("#sHistory .hmv").nth(3)
     move4.click()
     expect(move4).to_have_class("hmv on")
     expect(page.locator("#sFeedback")).to_contain_text("Nc6 played.")
+    expect(_sq(page, "c6").locator(".pc")).to_be_visible()
 
     # Flip the board and verify square coordinates invert, then flip back.
     flip_btn = page.locator('.boardtools[data-board="sboard"] .bt-flip')

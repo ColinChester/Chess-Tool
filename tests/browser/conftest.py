@@ -68,6 +68,9 @@ def _env_without_stockfish(profile_db_path: Path, port: int) -> dict[str, str]:
     env["PATH"] = os.pathsep.join(cleaned)
     env["PROFILE_DB"] = str(profile_db_path)
     env["TEST_SERVER_PORT"] = str(port)
+    # Every test shares one address, so the suite would run into the request limits.
+    for budget in ("REPORT", "ENGINE", "API"):
+        env[f"RATE_LIMIT_{budget}"] = "0"
     return env
 
 

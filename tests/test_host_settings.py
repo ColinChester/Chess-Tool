@@ -24,3 +24,16 @@ def test_render_blueprint_uses_the_free_plan_and_small_engine_settings():
                  "key: CHESSCOM_CONTACT", "key: ENGINE_THREADS",
                  "key: RATE_LIMIT_TRUSTED_PROXIES"):
         assert line in text
+
+
+def test_render_blueprint_caps_depth_and_queued_warm_runs():
+    text = (ROOT / "render.yaml").read_text()
+    assert 'key: MAX_DEPTH\n        value: "10"' in text
+    assert 'key: WARM_QUEUE_MAX\n        value: "2"' in text
+
+
+def test_app_env_int_lower_bound(monkeypatch):
+    import app as app_module
+    monkeypatch.setenv("X_TEST", "0")
+    assert app_module._env_int("X_TEST", 9) == 1
+    assert app_module._env_int("X_TEST", 9, lo=0) == 0      # e.g. WARM_QUEUE_MAX

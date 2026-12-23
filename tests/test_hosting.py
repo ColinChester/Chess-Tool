@@ -1,7 +1,7 @@
 """Tests for the public-hosting changes: capped caches, background Deep jobs,
 and the configurable chess.com contact.
 
-Run:  pip install pytest httpx && pytest
+Run:  pip install -r requirements-dev.txt && pytest
 The Deep-job test needs Stockfish (set STOCKFISH_PATH or put it on PATH) and
 is skipped without it, as in CI. It undoes conftest's engine-off fixture. No
 network access is needed: chess.com is faked.

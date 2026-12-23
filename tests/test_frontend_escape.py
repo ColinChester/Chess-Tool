@@ -45,6 +45,8 @@ def _parse(html: str) -> _DOMCheckParser:
 
 
 def _assert_safe_html(html: str, expected_text: str | None = None, *, label: str = ""):
+    for doubled in ("&amp;lt;", "&amp;gt;", "&amp;quot;", "&amp;#39;", "&amp;amp;"):
+        assert doubled not in html, f"Double-escaped {doubled!r} in {label}: {html}"
     parsed = _parse(html)
     for tag, attrs in parsed.tags:
         assert tag not in ("img", "script", "iframe", "svg"), f"Unexpected <{tag}> in {label}: {html}"
@@ -90,6 +92,7 @@ function makeEl(id) {
       contains(c) { return this._set.has(c); },
     },
     addEventListener() {},
+    setAttribute() {},
     click() { if (this.onclick) this.onclick(); },
     querySelector() { return makeEl(id + ":q"); },
     querySelectorAll() { return []; },
@@ -172,6 +175,7 @@ Promise.resolve(vm.runInContext(process.argv[2], ctx)).then((out) => {
         ["node", "-e", harness, str(APP_JS), script],
         capture_output=True,
         text=True,
+        timeout=15,
     )
     if proc.returncode != 0:
         raise AssertionError(f"Node script failed ({proc.returncode}):\n{proc.stderr}")
@@ -207,17 +211,30 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
       renderPlayer({{
         username: "u" + XSS,
         name: XSS,
-        title: "GM" + ATTR,
+        title: "GM" + XSS + ATTR,
         ratings: {{ ["blitz" + XSS]: {{ rating: 1500, best: 1600 }} }},
       }}, 75);
 
-      const skills = [{{
-        key: "openings" + ATTR,
-        label: "Openings" + XSS,
-        score: 60,
-        confidence: "high",
-        stats: {{ distinct_openings: 3, best_opening: {{ name: XSS, score_pct: 70 }} }},
-      }}];
+      const skills = [
+        {{
+          key: "openings",
+          label: "Openings" + XSS,
+          score: 60,
+          confidence: "high",
+          stats: {{
+            distinct_openings: 3,
+            best_opening: {{ name: XSS, score_pct: 70 }},
+            worst_opening: {{ name: "Worst " + XSS, score_pct: 20 }},
+          }},
+        }},
+        {{
+          key: "endgames" + ATTR,
+          label: "Endgames" + XSS,
+          score: 50,
+          confidence: "low",
+          stats: {{ games_reached_endgame: 0, note: "Note " + XSS }},
+        }},
+      ];
       renderSkills(skills);
       renderOpenings({{
         stats: {{
@@ -388,7 +405,7 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
         ok: true,
         json: async () => ({{
           white: {{ username: XSS }},
-          black: {{ username: "bob" + ATTR }},
+          black: {{ username: "bob" + XSS }},
           opening_name: XSS,
           depth: 14,
           acpl: 25,
@@ -401,6 +418,13 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
       await openReview("u1");
       const reviewTitleOk = $("reviewtitle").innerHTML;
 
+      // Also test fallback text in renderMoveInfo (no coach/praise/explanation)
+      renderMoveInfo({{
+        ply: 2, move_no: 1, side: "b", san: "e5" + XSS, best_san: "c5" + XSS,
+        uci: "e7e5", cls: "Good", eval: -10, is_user: false,
+      }});
+      const moveInfoFallback = $("moveinfo").innerHTML;
+
       fetch = async () => ({{
         ok: false,
         json: async () => ({{ detail: "Review error: " + XSS }}),
@@ -408,11 +432,13 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
       await openReview("u1");
       const reviewErr = $("movelist").innerHTML;
 
-      // Test sandbox FEN attribute injection
-      drawBoard($("sboard"), {{ a1: '"' }}, {{}});
+      // Test sandbox FEN attribute injection (attribute breakout via onmouseover + quotes)
+      drawBoard($("sboard"), {{ a1: '" onmouseover="alert(1)', a2: XSS }}, {{}});
       const boardHtml = $("sboard").innerHTML;
 
-      // Test coachHtml, praiseHtml, showMoment, gradeRetry, submitDrill, submitCard, tactics detail, deep/warm badges, move list, summary, sandbox history
+      // Test coachHtml, praiseHtml, showMoment, gradeRetry (good, bad, err, throw),
+      // submitDrill (err, throw), loadDeck/submitCard (err, throw, fallback),
+      // tactics detail, deep/warm badges, move list, summary, sandbox gameOver/ungraded/history
       const coachOut = coachHtml({{
         cause_label: "Hanging piece" + XSS,
         kind: "content",
@@ -470,16 +496,81 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
       await gradeRetry(REVIEW.key_moments[1], "e2e4");
       const retryErr = $("retryFb").innerHTML;
 
+      fetch = async () => ({{
+        ok: true,
+        json: async () => ({{ cls: "Best", played_san: "d4" + XSS, played_uci: "d2d4" }}),
+      }});
+      await gradeRetry(REVIEW.key_moments[1], "d2d4");
+      const retryGood = $("retryFb").innerHTML;
+
+      fetch = async () => ({{
+        ok: true,
+        json: async () => ({{ cls: "Blunder", played_san: "h3" + XSS, played_uci: "h2h3", comment: "Bad " + XSS }}),
+      }});
+      await gradeRetry(REVIEW.key_moments[1], "h2h3");
+      const retryBad = $("retryFb").innerHTML;
+
+      fetch = async () => {{ throw new Error("Retry throw: " + XSS); }};
+      await gradeRetry(REVIEW.key_moments[1], "e2e4");
+      const retryThrow = $("retryFb").innerHTML;
+
       fetch = async () => ({{ ok: false, json: async () => ({{ detail: "Drill err: " + XSS }}) }});
       await submitDrill("e2e4");
       const drillErr = $("drillFeedback").innerHTML;
+
+      fetch = async () => {{ throw new Error("Drill throw: " + XSS); }};
+      await submitDrill("e2e4");
+      const drillThrow = $("drillFeedback").innerHTML;
 
       fetch = async () => ({{ ok: false, json: async () => ({{ detail: "Card err: " + XSS }}) }});
       await submitCard("e2e4");
       const cardErr = $("deckFeedback").innerHTML;
 
+      fetch = async () => {{ throw new Error("Card throw: " + XSS); }};
+      await submitCard("e2e4");
+      const cardThrow = $("deckFeedback").innerHTML;
+
+      fetch = async () => {{ throw new Error("Deck throw: " + XSS); }};
+      await loadDeck(true);
+      const deckLoadThrow = $("deckEmpty").innerHTML;
+
+      renderCardFeedback({{ correct: true, cls: "Best", played_san: "e4" + XSS }}, D_CARDS[0]);
+      const deckFbRightFallback = $("deckFeedback").innerHTML;
+      renderCardFeedback({{ correct: false, cls: "Mistake", played_san: "a3" + XSS, best_san: "d4" + XSS }}, D_CARDS[0]);
+      const deckFbWrongFallback = $("deckFeedback").innerHTML;
+
+      renderSandboxFeedback({{ san: "Qh5#" + XSS, game_over: {{ text: "Mate " + XSS }} }}, true);
+      const sFbGameOver = $("sFeedback").innerHTML;
+      renderSandboxFeedback({{ san: "e4" + XSS, graded: false }}, true);
+      const sFbUngraded = $("sFeedback").innerHTML;
+
+      DETAILS.tactics = {{
+        label: "Tactics",
+        engine_required: false,
+        user: {{ blunders: 1, mistakes: 2, inaccuracies: 3, avg_cpl: "20" + XSS }},
+        opponent: {{ blunders: 1, mistakes: 2, inaccuracies: 3, avg_cpl: "30" + XSS }},
+        per_stage: {{
+          opening: {{ blunders: XSS, mistakes: 0, inaccuracies: 0 }},
+          middlegame: {{ blunders: 1, mistakes: 1, inaccuracies: 1 }},
+          endgame: {{ blunders: 0, mistakes: 0, inaccuracies: 0 }},
+        }},
+        interpretation: [],
+        how_to_improve: [],
+      }};
+      openDetail("tactics");
+      const tacticsExtra = $("modalExtra").innerHTML;
+
       showDeepProgress({{ status: "running", cached: XSS, total: 10 }});
       const deepBadge = $("deepbadge").innerHTML;
+
+      fetch = async () => ({{ ok: true, json: async () => ({{ available: true, cached: XSS, total: 10 }}) }});
+      startStatusPolling();
+      await Promise.resolve();
+      await Promise.resolve();
+      const warmBadge = $("warmbadge").innerHTML;
+
+      renderSummary({{ Good: XSS }});
+      const summaryHtml = $("summarybar").innerHTML;
 
       renderMoveList([{{ ply: 1, move_no: 1, side: "w", cls: "Good" + ATTR, san: "e4" + XSS }}]);
       const movelistHtml = $("movelist").innerHTML;
@@ -495,16 +586,19 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
         tips: $("tips").innerHTML,
         tipExtra, tipInterp, tipImprove,
         focusHabit: $("focusHabit").innerHTML,
-        opExtra, opInterp, opImprove, egExtra,
+        opExtra, opInterp, opImprove, egExtra, tacticsExtra,
         gameslist: $("gameslist").innerHTML,
         practicePersonal: $("practicePersonal").innerHTML,
         guide: $("guide").innerHTML,
         drillPrompt, drillHint, drillFb,
-        deckPrompt, deckHints, deckFb,
-        sFbNote, sFbGrade, kmHtml, moveInfoHtml,
+        deckPrompt, deckHints, deckFb, deckFbRightFallback, deckFbWrongFallback,
+        sFbNote, sFbGrade, sFbGameOver, sFbUngraded,
+        kmHtml, moveInfoHtml, moveInfoFallback,
         reviewTitleOk, reviewErr, boardHtml,
         coachOut, praiseOut, momentGood, momentErr, momentHint,
-        retryErr, drillErr, cardErr, deepBadge, movelistHtml, sHistHtml,
+        retryErr, retryGood, retryBad, retryThrow,
+        drillErr, drillThrow, cardErr, cardThrow, deckLoadThrow,
+        deepBadge, warmBadge, summaryHtml, movelistHtml, sHistHtml,
       }};
     }})()"""
     res = _run_js(js)
@@ -513,20 +607,30 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
             _assert_safe_html(html, label=key)
         else:
             _assert_safe_html(html, expected_text=xss, label=key)
-    # Confirm intentional markup in pname and personalcard is preserved
+    # Confirm boardHtml escaped the quotes in class="..." instead of breaking out
+    assert "&quot;" in res["boardHtml"]
+    assert "Worst " + xss in _parse(res["practicePersonal"]).text
+    # Confirm intentional app markup is preserved across key views
     assert "<small" in res["pname"]
-    assert "<b>" in res["practicePersonal"]
+    assert '<span class="opbadge best">best</span>' in res["openings"]
+    assert "<li>" in res["focusHabit"] and "<li>" in res["opImprove"] and "<li>" in res["guide"]
+    assert "<b>" in res["practicePersonal"] and "<b>" in res["moveInfoFallback"] and "<b>" in res["deckFbWrongFallback"]
+    assert '<div class="coach">' in res["coachOut"]
     assert 'href="https://chess.com/g&quot;' in res["egExtra"]
 
 
 def test_obrien_and_co_displays_without_double_escaping():
     name = "O'Brien & Co"
-    res = _run_js(f"""(() => {{
+    res = _run_js(f"""(async () => {{
       const NAME = {json.dumps(name)};
-      renderPlayer({{ username: "obrien", name: NAME, title: "FM", ratings: {{}} }}, 80);
+      renderPlayer({{ username: NAME, name: NAME, title: "FM", ratings: {{}} }}, 80);
       const skills = [{{
         key: "openings", label: "Openings", score: 65, confidence: "high",
-        stats: {{ distinct_openings: 1, best_opening: {{ name: NAME, score_pct: 65 }} }},
+        stats: {{
+          distinct_openings: 1,
+          best_opening: {{ name: NAME, score_pct: 65 }},
+          worst_opening: {{ name: NAME, score_pct: 30 }},
+        }},
       }}];
       renderSkills(skills);
       renderOpenings({{
@@ -535,15 +639,61 @@ def test_obrien_and_co_displays_without_double_escaping():
           top_families: [{{ name: NAME, games: 4, score_pct: 65, avg_accuracy: 80 }}],
         }},
       }});
-      renderTips([{{ skill: "Openings", priority: "medium", text: "Play " + NAME }}]);
+      renderTips([{{ skill: "Openings", priority: "medium", text: "Play " + NAME, rationale: ["Why " + NAME], steps: ["Step " + NAME] }}]);
+      openTip(0);
+      const tipModal = $("modalExtra").innerHTML + $("modalInterp").innerHTML + $("modalImprove").innerHTML;
+      renderFocus({{
+        status: "improving", label: NAME, if_then: "Do " + NAME,
+        baseline_per_game: 1.0, current_per_game: 0.5, games_since_start: 4, recent_wins: [NAME],
+      }});
+      DETAILS = {{
+        openings: {{
+          label: "Openings", engine_required: false, move15: {{ both: 0, white: 0, black: 0 }},
+          white_openings: [{{ name: NAME, games: 2, win: 50, draw: 0, lose: 50 }}],
+          black_openings: [],
+          specific_tips: [{{ color: "White", name: NAME, games: 2, score_pct: 50, text: NAME }}],
+          popular_openings: [{{ name: NAME, status: "good", text: NAME }}],
+          interpretation: [{{ status: "good", title: NAME, text: NAME }}],
+          how_to_improve: [NAME],
+        }},
+      }};
+      openDetail("openings");
+      const detailModal = $("modalExtra").innerHTML + $("modalInterp").innerHTML + $("modalImprove").innerHTML;
+      renderGames([{{
+        uuid: "u1", result: "win", color: "white", opening_name: NAME,
+        time_class: "blitz", user_rating: 1500, opp_rating: 1500, end_time: Date.now() / 1000 - 60,
+      }}]);
       LAST_REPORT = {{ player: {{ username: NAME }}, skills }};
       renderPersonal();
+      renderMoveInfo({{
+        ply: 1, move_no: 1, side: "w", san: "e4", uci: "e2e4", cls: "Good", eval: 10, is_user: true,
+        coach: {{ what: NAME, why: NAME, ask: NAME, cause_label: NAME, also: [NAME], swing: NAME, evals: NAME }},
+      }});
+      const moveInfo = $("moveinfo").innerHTML;
+      fetch = async () => ({{
+        ok: true,
+        json: async () => ({{
+          white: {{ username: NAME }}, black: {{ username: NAME }}, opening_name: NAME,
+          depth: 14, acpl: 20, summary: {{ Good: 1 }}, moves: [], key_moments: [], initial_eval: 0,
+        }}),
+      }});
+      await openReview("u1");
+      const reviewTitle = $("reviewtitle").innerHTML;
+      sNote("Err " + NAME);
+      const sandboxNote = $("sFeedback").innerHTML;
       return {{
         pname: $("pname").innerHTML,
         skills: $("skills").innerHTML,
         openings: $("openings").innerHTML,
         tips: $("tips").innerHTML,
+        tipModal,
+        focusHabit: $("focusHabit").innerHTML,
+        detailModal,
+        gameslist: $("gameslist").innerHTML,
         personal: $("practicePersonal").innerHTML,
+        moveInfo,
+        reviewTitle,
+        sandboxNote,
       }};
     }})()""")
     for key, html in res.items():

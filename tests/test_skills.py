@@ -11,6 +11,7 @@ from chessstats.analysis import (
     score_tactics,
     score_time_management,
 )
+from chessstats.details import build_details, enrich_tips, openings_detail, time_detail
 from chessstats.engine import GameEval
 from chessstats.pgn import MoveInfo, ParsedGame
 
@@ -29,11 +30,68 @@ def game(uuid, result, *, color=chess.WHITE, plies=60, fen=START_FEN, opening="I
 
 # --- Openings --------------------------------------------------------------
 
-def test_openings_score_is_overall_score_rate():
+def test_openings_without_engine_is_an_estimate_from_results():
     games = [game("a", "win"), game("b", "win"), game("c", "draw"), game("d", "loss")]
     s = score_openings(games)
     assert s["key"] == "openings"
     assert s["score"] == 62.5  # (1 + 1 + 0.5 + 0) / 4
+    assert s["confidence"] == "estimate"
+
+
+def test_openings_with_engine_ignores_the_result():
+    # Lost both games, but came out of the opening exactly level.
+    games = [game("a", "loss"), game("b", "loss")]
+    evals = {"a": GameEval(move15_eval=0), "b": GameEval(move15_eval=0)}
+    s = score_openings(games, evals)
+    assert s["score"] == 50.0
+    assert s["confidence"] == "high"
+    assert s["stats"]["games_scored"] == 2
+
+
+def test_openings_engine_score_follows_the_move15_eval():
+    def score(cp):
+        return score_openings([game("a", "draw")], {"a": GameEval(move15_eval=cp)})["score"]
+    assert score(100) == pytest.approx(64.0, abs=0.1)
+    assert score(-100) == pytest.approx(36.0, abs=0.1)
+
+
+def test_openings_one_extreme_eval_counts_as_one_game():
+    games = [game(str(i), "draw") for i in range(10)]
+    evals = {str(i): GameEval(move15_eval=0) for i in range(10)}
+    evals["0"] = GameEval(move15_eval=-100_000)
+    # Nine level games and one lost one: at worst (9 * 50 + 0) / 10.
+    assert score_openings(games, evals)["score"] == 45.0
+
+
+def test_openings_engine_score_skips_games_that_ended_before_move_15():
+    # move15_eval of a short game is its final position, here a mate.
+    games = [game("mate", "win", plies=29), game("full", "loss", plies=30)]
+    evals = {"mate": GameEval(move15_eval=1000), "full": GameEval(move15_eval=0)}
+    s = score_openings(games, evals)
+    assert s["score"] == 50.0
+    assert s["stats"]["games_scored"] == 1
+
+
+def test_openings_falls_back_to_results_when_every_evaluated_game_is_short():
+    s = score_openings([game("a", "win", plies=7)], {"a": GameEval(move15_eval=1000)})
+    assert s["score"] == 100.0 and s["confidence"] == "estimate"
+
+
+def test_analyze_scores_openings_from_engine_evals():
+    out = analyze([game("a", "loss")], {"a": GameEval(uuid="a", move15_eval=0)})
+    assert next(s for s in out["skills"] if s["key"] == "openings")["score"] == 50.0
+
+
+def test_openings_panel_skips_games_that_ended_before_move_15():
+    games = [game("mate", "win", plies=7), game("full", "loss")]
+    evals = {"mate": GameEval(move15_eval=1000), "full": GameEval(move15_eval=-50)}
+    assert openings_detail(games, evals)["move15"]["both"] == -0.5
+
+
+def test_openings_panel_explains_when_no_game_reached_move_15():
+    d = openings_detail([game("a", "win", plies=7)], {"a": GameEval(move15_eval=1000)})
+    assert d["move15"]["both"] is None
+    assert "move 15" in d["interpretation"][0]["text"]
 
 
 def test_openings_best_and_worst_need_three_games():
@@ -167,6 +225,64 @@ def test_time_management_penalizes_flagging_and_scrambles():
 def test_time_management_ignores_untimed_games():
     s = score_time_management([game("a", "win", base=0)])
     assert s["stats"]["games_analyzed"] == 0
+
+
+def _daily_game(uuid="d", **kw):
+    """A correspondence game: 1 day per move, clocks in the thousands of seconds."""
+    moves = [MoveInfo(ply=i * 2 + 1, color=chess.WHITE, san="e4", clock=c, spent=86400.0 - c)
+             for i, c in enumerate([80000, 5000, 3])]
+    g = game(uuid, kw.pop("result", "loss"), base=86400, moves=moves, **kw)
+    g.time_class, g.time_control = "daily", "1/86400"
+    return g
+
+
+def test_time_management_ignores_daily_games():
+    live = game("a", "win", moves=_clocked_moves([170, 160, 150]))
+    assert (score_time_management([live, _daily_game(lost_on_time=True)])
+            == score_time_management([live]))
+
+
+def test_time_management_recognizes_daily_games_by_time_control():
+    g = _daily_game()
+    g.time_class = ""
+    assert score_time_management([g])["stats"]["games_analyzed"] == 0
+
+
+@pytest.mark.parametrize("games", [[_daily_game(lost_on_time=True)], [game("a", "win", base=0)], []])
+def test_time_management_is_neutral_without_live_games(games):
+    s = score_time_management(games)
+    assert s["score"] == 50.0 and s["confidence"] == "low"
+    assert s["stats"]["games_analyzed"] == 0
+    assert "live" in s["stats"]["note"]
+
+
+def test_time_panel_ignores_daily_games():
+    live = game("a", "win", moves=_clocked_moves([170, 160, 150]))
+    assert time_detail([live, _daily_game(lost_on_time=True)]) == time_detail([live])
+
+
+def test_time_panel_is_neutral_without_live_games():
+    d = time_detail([_daily_game()])
+    assert d["lost_on_time"] == 0
+    assert [i["status"] for i in d["interpretation"]] == ["neutral"]
+    assert "live" in d["interpretation"][0]["text"]
+
+
+def test_tips_skip_time_management_without_live_games():
+    # Everything else is won, so the neutral 50 would rank among the weakest.
+    games = [_daily_game(str(i), result="win", lost_on_time=i == 0) for i in range(3)]
+    tips = analyze(games)["tips"]
+    assert {"time_management", "flagging"}.isdisjoint(t["key"] for t in tips)
+    assert len(tips) >= 3
+
+
+def test_time_tips_do_not_give_premove_advice_for_daily_games():
+    games = [game("a", "loss", lost_on_time=True, moves=_clocked_moves([100, 3]))]
+    out = analyze(games)
+    tips = enrich_tips(out["tips"], out["skills"], out["overall"], build_details(games, {}))
+    steps = next(t for t in tips if t["key"] == "flagging")["steps"]
+    assert any("pre-move" in s for s in steps)
+    assert not any("daily" in s for s in steps)
 
 
 # --- Whole analysis --------------------------------------------------------

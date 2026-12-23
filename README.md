@@ -22,8 +22,8 @@ Like Aimchess, it scores six areas (0–100):
 
 | Skill | How it's measured | Confidence |
 |-------|-------------------|------------|
-| **Time Management** | Per-move clock data (`%clk`): flagging, time scrambles, moves under 5s | High |
-| **Openings** | Results & accuracy grouped by opening family (ECO) | Medium |
+| **Time Management** | Per-move clock data (`%clk`): flagging, time scrambles, moves under 5s. Live games only; daily games are left out | High |
+| **Openings** | With Stockfish: your evaluation after move 15 (games that ended sooner are left out). Without: your overall score rate | High with Stockfish, otherwise Estimate |
 | **Endgames** | Outcome in games that reached an endgame | Medium |
 | **Advantage Capitalization** | Do you win when you out-accuracy your opponent? | Estimate |
 | **Resourcefulness** | Do you save points when out-played? | Estimate |
@@ -63,7 +63,8 @@ on the Aimchess report sections — with a chart, an **Interpretation** (✅/�
 callouts), and **How to improve** steps:
 
 - **Win Rate** — win/draw/loss split for White, Black, and overall.
-- **Openings** — average engine score after move 15 (overall + per colour),
+- **Openings** — average engine score after move 15 (overall + per colour,
+  leaving out games that ended sooner),
   your openings grouped **by name** and split into **White / Black** lists with
   win/draw/loss bars, plus **gameplay-specific, colour-aware tips** for your
   single most-played White and Black opening (drawn from a built-in plan
@@ -72,7 +73,7 @@ callouts), and **How to improve** steps:
   plus where your errors happen (opening / middlegame / endgame) and avg centipawn loss.
 - **Advantage Capitalization** — % of games converted when you reached +1.5 / +2 / +3 / +4.
 - **Resourcefulness** — % of games saved when you fell to −1.5 / −2 / −3 / −4.
-- **Time Management** — time spent per phase and flagging.
+- **Time Management** — time spent per phase and flagging (live games only).
 - **Endgames** — a dedicated breakdown of how you convert winning, hold equal,
   and save losing endgames, with the specific games where you threw a win or
   pulled off a save (linked to chess.com).
@@ -139,7 +140,7 @@ per-game cache as the deep pass.
 ### Hybrid design — statistical now, engine optional
 
 The base analysis needs **no chess engine**. The skills marked *Estimate* are
-proxies derived from chess.com's own post-game accuracy data. For true move-quality
+proxies derived from game results and chess.com's own post-game accuracy data. For true move-quality
 scoring you can plug in **Stockfish** (the "hybrid" deep pass):
 
 ```bash

@@ -33,8 +33,8 @@ Python 3.11 is the version used by CI and the Docker image.
 
 - `app.py`: API routes, in-memory caches and background jobs
 - `chessstats/`: analysis code. `analysis.py` scores the six skills,
-  `engine.py` runs Stockfish, `progress.py` holds the
-  rules for habits and trainer cards, `profile.py` stores them
+  `engine.py` runs Stockfish, `progress.py` holds the rules for habits
+  and trainer cards, `profile.py` stores them
 - `static/`: the frontend, mostly `app.js`
 - `tests/`: pytest suite; shared fixtures are in `conftest.py`
 

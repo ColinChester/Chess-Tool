@@ -7,6 +7,7 @@ import asyncio
 import json
 import random
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -579,8 +580,10 @@ def test_oversized_body_is_not_read_to_the_end(browser):
         return {"type": "http.request", "body": b"x" * 100_000, "more_body": True}
 
     scope = {"type": "http", "method": "POST", "headers": [(b"content-length", b"2")]}
-    with pytest.raises(HTTPException) as e:
-        asyncio.run(app_module._limited_body(Request(scope, receive)))
+    # In its own thread, because Playwright leaves an event loop running in this one.
+    with ThreadPoolExecutor(1) as pool, pytest.raises(HTTPException) as e:
+        pool.submit(lambda: asyncio.run(
+            app_module._limited_body(Request(scope, receive)))).result()
     assert e.value.status_code == 413
     assert len(sent) == 6
 

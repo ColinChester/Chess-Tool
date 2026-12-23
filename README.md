@@ -60,7 +60,9 @@ you with your own past, never with other players. See
 
 Click any skill card (or the Record card) to open an in-depth breakdown — modeled
 on the Aimchess report sections — with a chart, an **Interpretation** (✅/🔥/⚠️
-callouts), and **How to improve** steps:
+callouts), and **How to improve** steps. A panel with nothing to chart leaves the
+chart out, and if Chart.js can't be loaded the whole report still works, with a
+short note where each chart would be:
 
 - **Win Rate** — win/draw/loss split for White, Black, and overall.
 - **Openings** — average engine score after move 15 (overall + per colour,
@@ -125,7 +127,11 @@ it again in ten minutes. Cards for your current focus habit come up first.
 A **Board** tab is a free-form analysis board: set up any position with
 drag-and-drop pieces (or paste a FEN), pick the side to move, then play it out
 with full legal-move validation and game-over detection (checkmate, stalemate,
-insufficient material, etc.).
+insufficient material, etc.). Click any move in the list to see the position after
+it, with an arrow for the move; **Back to current position** returns you to the end
+of the line. Playing a move from an earlier position replaces the moves after it,
+and a note under the board says so while you look back. **Undo** also cancels a
+move that is still being graded.
 
 ### Background pre-warming
 

@@ -165,7 +165,8 @@ ctx.window = ctx;
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 Promise.resolve(vm.runInContext(process.argv[2], ctx)).then((out) => {
-  process.stdout.write(JSON.stringify(out));
+  // Exit once written: the page's polling timers would keep Node alive.
+  process.stdout.write(JSON.stringify(out), () => process.exit(0));
 }).catch((err) => {
   console.error(err);
   process.exit(1);
@@ -563,7 +564,7 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
       showDeepProgress({{ status: "running", cached: XSS, total: 10 }});
       const deepBadge = $("deepbadge").innerHTML;
 
-      fetch = async () => ({{ ok: true, json: async () => ({{ available: true, cached: XSS, total: 10 }}) }});
+      fetch = async () => ({{ ok: true, json: async () => ({{ available: true, warming: true, cached: XSS, total: 10 }}) }});
       startStatusPolling();
       await Promise.resolve();
       await Promise.resolve();
@@ -700,3 +701,16 @@ def test_obrien_and_co_displays_without_double_escaping():
         assert "&amp;amp;" not in html and "&amp;#39;" not in html, f"Double escaped in {key}: {html}"
         parsed = _parse(html)
         assert name in parsed.text, f"{name!r} missing from decoded text in {key}: {parsed.text!r}"
+
+
+def test_earlier_position_note_escapes_the_move_label():
+    xss = "<img src=x onerror=alert(1)>"
+    res = _run_js(f"""(() => {{
+      const fen = START_FEN;
+      const move = (label) => ({{ label, cls: null, fenBefore: fen, fenAfter: fen,
+        last: {{ from: "e2", to: "e4" }}, status: "", feedback: "" }});
+      S_HIST = [move("1. e4" + {json.dumps(xss)}), move("1… e5")];
+      sShowMove(0);
+      return {{ note: $("sBrowseText").innerHTML }};
+    }})()""")
+    _assert_safe_html(res["note"], xss, label="earlier position note")

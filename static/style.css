@@ -182,6 +182,7 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 
 /* chart frames (fixed heights so the two top cards line up) */
 .chartbox { position: relative; width: 100%; }
+.chartnote { margin: 0; padding: 24px 12px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .radarbox { height: 330px; }
 .ratingbox { height: 170px; }
 .statcol { display: flex; flex-direction: column; }
@@ -641,9 +642,18 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .shistory { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
 .hmv { display: inline-flex; align-items: center; gap: 6px; background: var(--panel2);
   border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-size: 12.5px;
-  font-weight: 600; cursor: pointer; transition: border-color .12s; }
+  font-weight: 600; color: var(--text); cursor: pointer; transition: border-color .12s; }
+/* looking back: these moves go if another one is played */
+.hmv.later { color: var(--muted); border-style: dashed; }
 .hmv:hover, .hmv.on { border-color: var(--accent2); }
 .hmv .ic { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+
+/* an earlier position is on the board */
+.board.browsing { outline: 3px solid var(--warn); outline-offset: 1px; }
+.browsebar { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; width: var(--bs); max-width: 100%;
+  margin-top: 6px; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft);
+  color: var(--warn); font-size: 13px; line-height: 1.5; }
+.browsebar > span { flex: 1 1 180px; }
 
 /* ===================== buttons ===================== */
 .drillactions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }

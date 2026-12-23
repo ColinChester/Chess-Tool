@@ -104,6 +104,7 @@ async function runReport() {
   if ($("engine").checked) params.set("engine", "true");
 
   stopDeepPolling();
+  stopStatusPolling();
   const runId = ++REPORT_RUN;
   show("loading");
   $("loadtext").textContent = "Fetching and analyzing games…";
@@ -237,7 +238,7 @@ function fmtStat(skill) {
   const s = skill.stats;
   switch (skill.key) {
     case "time_management":
-      if (!s.games_analyzed) return "No timed games.";
+      if (!s.games_analyzed) return s.note || "";
       return `${s.lost_on_time_pct}% lost on time · ${s.time_scramble_games_pct}% reached time scramble` +
         (s.avg_seconds_per_move != null ? ` · ${s.avg_seconds_per_move}s avg/move` : "");
     case "openings":
@@ -259,6 +260,20 @@ function fmtStat(skill) {
         `${s.quick_wins} quick wins / ${s.quick_losses} quick losses`;
     default:
       return "";
+  }
+}
+
+// False when a skill's score is only a stand-in (50) because no games fed it.
+function skillHasData(skill) {
+  const s = skill.stats || {};
+  switch (skill.key) {
+    case "time_management": return !!s.games_analyzed;
+    case "endgames": return !!s.games_reached_endgame;
+    case "advantage_capitalization":
+    case "resourcefulness": return !!s.qualifying_games;
+    case "tactics":
+      return s.blunders_per_game != null || s.avg_accuracy != null || !!(s.quick_wins || s.quick_losses);
+    default: return true;
   }
 }
 
@@ -358,10 +373,30 @@ function renderFocus(f) {
 }
 
 /* ---- charts ---- */
+// Hide a canvas, with a short note in its place (if it has room for one).
+function hideChart(canvas, note = "") {
+  canvas.style.display = "none";
+  const el = $(canvas.id + "Note");
+  if (!el) return;
+  el.textContent = note;
+  el.classList.toggle("hidden", !note);
+}
+
+// Draw a chart, or say it's missing when Chart.js (an outside script) didn't load.
+function makeChart(canvas, config) {
+  if (!window.Chart) {
+    hideChart(canvas, "Chart unavailable: the chart library didn't load.");
+    return null;
+  }
+  hideChart(canvas);              // clears an earlier note
+  canvas.style.display = "";
+  return new Chart(canvas, config);
+}
+
 function drawGauge(score) {
   const ctx = $("overallGauge");
   if (gaugeChart) gaugeChart.destroy();
-  gaugeChart = new Chart(ctx, {
+  gaugeChart = makeChart(ctx, {
     type: "doughnut",
     data: {
       datasets: [{
@@ -377,7 +412,7 @@ function drawGauge(score) {
 function renderRadar(skills) {
   const ctx = $("radar");
   if (radarChart) radarChart.destroy();
-  radarChart = new Chart(ctx, {
+  radarChart = makeChart(ctx, {
     type: "radar",
     data: {
       labels: skills.map((s) => s.label),
@@ -413,7 +448,7 @@ function renderRating(series) {
   const grad = ctx.getContext("2d").createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, "rgba(110,168,255,.28)");
   grad.addColorStop(1, "rgba(110,168,255,0)");
-  ratingChart = new Chart(ctx, {
+  ratingChart = makeChart(ctx, {
     type: "line",
     data: {
       labels: series.map((_, i) => i),
@@ -459,13 +494,12 @@ function openDetail(key) {
   if (detailChart) { detailChart.destroy(); detailChart = null; }
   const canvas = $("modalCanvas");
 
+  hideChart(canvas);              // the panel's renderer shows it if there's data
   if (d.engine_required) {
-    canvas.style.display = "none";
     $("modalExtra").innerHTML = `<div class="engineprompt">🔬 This breakdown needs the
       <b>engine pass</b>. Tick <b>“Deep (Stockfish)”</b> at the top and re-run Analyze to
       see real per-move numbers here.</div>`;
   } else {
-    canvas.style.display = "";
     (DETAIL_RENDER[key] || (() => {}))(d, canvas);
   }
 
@@ -484,7 +518,7 @@ function openTip(i) {
   if (!t) return;
   $("modalTitle").textContent = `${t.skill} — how to improve`;
   if (detailChart) { detailChart.destroy(); detailChart = null; }
-  $("modalCanvas").style.display = "none";
+  hideChart($("modalCanvas"));
   $("modalExtra").innerHTML = `
     <div class="tiphead">
       <span class="tippri ${esc(t.priority)}">${esc(t.priority)} priority</span>
@@ -500,7 +534,7 @@ function openTip(i) {
 }
 
 function mkChart(canvas, config) {
-  detailChart = new Chart(canvas, config);
+  detailChart = makeChart(canvas, config);
 }
 
 // Right-side content for the Openings panel: targeted per-opening tips + verdicts.
@@ -556,7 +590,8 @@ const DETAIL_RENDER = {
 
   openings(d, canvas) {
     const m = d.move15;
-    mkChart(canvas, {
+    // No evaluated game reached move 15: nothing to draw, only the lists below.
+    if (m.both != null) mkChart(canvas, {
       type: "bar",
       data: {
         labels: ["Both", "White", "Black"],
@@ -630,6 +665,10 @@ const DETAIL_RENDER = {
 
   time_management(d, canvas) {
     const p = d.phases || {};
+    if (!p.opening && !p.middlegame && !p.endgame) {
+      hideChart(canvas, "No clock data to chart.");
+      return;
+    }
     mkChart(canvas, {
       type: "bar",
       data: {
@@ -732,26 +771,66 @@ function renderGames(games) {
   draw();
 }
 
+// Background (pre-warming) progress. Asks only while a run is queued or running.
+const STATUS_POLL_MS = 4000;
+const STATUS_IDLE_LIMIT = 3;     // "nothing running" answers in a row before stopping: a run
+                                 // may not have started yet when the report appears
+const STATUS_ERROR_LIMIT = 15;   // failed checks in a row (about a minute)
 let statusTimer = null;
+let STATUS_RUN = 0;              // bumped to drop replies meant for an earlier report
+
+function stopStatusPolling() {
+  STATUS_RUN++;
+  if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
+  $("warmbadge").classList.add("hidden");
+}
+
+// What a status reply means: "ready", "active" (queued or running), "idle" or
+// "unavailable" (no engine). Servers without `state` only say `warming`.
+function statusPhase(s) {
+  if (s.state === "unavailable" || (!s.state && !s.available)) return "unavailable";
+  if (s.state === "ready" || (s.total > 0 && s.cached >= s.total)) return "ready";
+  if (s.state ? s.state === "queued" || s.state === "running" : s.warming) return "active";
+  return "idle";
+}
+
 function startStatusPolling() {
-  if (statusTimer) clearInterval(statusTimer);
+  stopStatusPolling();
+  const run = STATUS_RUN, username = CURRENT_USER;
+  let idle = 0, errors = 0;
   const poll = async () => {
+    statusTimer = null;
+    let phase = null;
     try {
-      const r = await fetch("/api/engine-status?username=" + encodeURIComponent(CURRENT_USER));
+      const r = await fetch("/api/engine-status?username=" + encodeURIComponent(username));
       const s = await r.json();
-      const badge = $("warmbadge");
-      if (!s.available) { badge.classList.add("hidden"); return; }
-      badge.classList.remove("hidden");
-      if (s.cached >= s.total && s.total > 0) {
-        badge.innerHTML = `✅ Deep engine analysis ready for all <b>${esc(s.total)}</b> recent games — tick “Deep (Stockfish)” and re-run for full engine metrics.`;
-        if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
-      } else {
-        badge.innerHTML = `⚙ Analyzing games in the background… <b>${esc(s.cached)}/${esc(s.total)}</b> ready`;
-      }
-    } catch (e) { /* ignore */ }
+      if (run !== STATUS_RUN) return;
+      if (r.ok) { phase = statusPhase(s); showWarmProgress(s, phase); }
+    } catch (e) {
+      if (run !== STATUS_RUN) return;   // network blip: keep trying for a while
+    }
+    if (phase === "ready" || phase === "unavailable") return;
+    errors = phase === null ? errors + 1 : 0;
+    if (phase === "idle") idle++;
+    else if (phase === "active") idle = 0;
+    if (idle >= STATUS_IDLE_LIMIT || errors >= STATUS_ERROR_LIMIT) {
+      $("warmbadge").classList.add("hidden");
+      return;
+    }
+    statusTimer = setTimeout(poll, STATUS_POLL_MS);
   };
   poll();
-  statusTimer = setInterval(poll, 4000);
+}
+
+function showWarmProgress(s, phase) {
+  const badge = $("warmbadge");
+  // No progress to show for a queued run, or if the server has dropped the games.
+  const visible = phase === "ready" || (phase === "active" && s.state !== "queued" && s.total > 0);
+  badge.classList.toggle("hidden", !visible);
+  if (!visible) return;
+  badge.innerHTML = phase === "ready"
+    ? `✅ Deep engine analysis ready for all <b>${esc(s.total)}</b> recent games — tick “Deep (Stockfish)” and re-run for full engine metrics.`
+    : `⚙ Analyzing games in the background… <b>${esc(s.cached)}/${esc(s.total)}</b> ready`;
 }
 
 /* ===================== shared board ===================== */
@@ -932,6 +1011,7 @@ function wireBoard(el) {
     d.ghost.remove();
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 0);
+    if (!d.pc.isConnected) return;      // the board was redrawn mid-drag: not a move any more
     const sq = e.type === "pointerup" ? squareAt(el, e) : null;
     const to = sq ? sq.dataset.sq : null;
     const b = el._board;
@@ -1386,7 +1466,7 @@ function renderGuide(guide) {
 function renderPersonal() {
   const box = $("practicePersonal");
   if (!LAST_REPORT || !LAST_REPORT.skills) { box.innerHTML = ""; return; }
-  const scored = LAST_REPORT.skills.filter((s) => typeof s.score === "number");
+  const scored = LAST_REPORT.skills.filter((s) => typeof s.score === "number" && skillHasData(s));
   const weak = scored.slice().sort((a, b) => a.score - b.score)[0];
   const op = LAST_REPORT.skills.find((s) => s.key === "openings");
   const worst = op && op.stats && op.stats.worst_opening;
@@ -1704,11 +1784,20 @@ let S_INIT = false;
 let S_MODE = "setup";    // "setup" | "play"
 let S_MAP = {};          // setup-mode piece map {square: "P"|"k"|...}
 let S_TOOL = null;       // selected palette piece, "erase", or null
-let S_FEN = START_FEN;   // play-mode position
+let S_FEN = START_FEN;   // current play-mode position (after the last move)
+let S_VIEW = null;       // index in S_HIST of the earlier move on screen, or null for S_FEN
 let S_SEL = null;        // selected from-square in play mode
-let S_BUSY = false, S_ENGINE_OK = true;
-let S_LAST = null, S_ARROWS = [];   // last move played, and its grade arrow
-let S_HIST = [];         // {label, cls, fenBefore, feedback}
+let S_BUSY = false, S_ENGINE_OK = true;   // S_BUSY: a move is being graded
+let S_REQ = 0;           // bumped to drop the reply to a request that no longer applies
+let S_HIST = [];         // {label, cls, fenBefore, fenAfter, last, status, over, feedback}
+
+// Looking back at an earlier move? Moves are played from the position on screen.
+const sBrowsing = () => S_MODE === "play" && S_VIEW !== null;
+const sViewFen = () => (S_VIEW === null ? S_FEN : S_HIST[S_VIEW].fenAfter);
+// The move that led to the position on screen (undefined before the first move).
+const sViewMove = () => S_HIST[S_VIEW === null ? S_HIST.length - 1 : S_VIEW];
+// No moves while one is being graded, or once the game on screen has ended.
+const sLocked = () => S_BUSY || !!(sViewMove() && sViewMove().over);
 
 function initSandbox() {
   if (S_INIT) return;
@@ -1733,20 +1822,30 @@ function buildPalette() {
 
 function renderSBoard() {
   const setup = S_MODE === "setup";
-  const map = setup ? S_MAP : fenPieces(S_FEN);
-  const whiteToMove = S_FEN.split(" ")[1] === "w";
+  const fen = sViewFen();
+  const map = setup ? S_MAP : fenPieces(fen);
+  const whiteToMove = fen.split(" ")[1] === "w";
+  const move = setup ? null : sViewMove();
+  $("sboard").classList.toggle("browsing", sBrowsing());
   drawBoard($("sboard"), map, {
     flip: BOARD_FLIP.sboard,
-    fen: setup ? null : S_FEN,
+    fen: setup ? null : fen,
     sel: setup ? null : S_SEL,
-    last: setup ? null : S_LAST,
+    last: move ? move.last : null,
     onSquare: sSquareClick,
     onDrop: sDrop,
-    canDrag: (sq) => setup || (!S_BUSY && !!map[sq] && (map[sq] === map[sq].toUpperCase()) === whiteToMove),
+    canDrag: (sq) => setup || (!sLocked() && !!map[sq] && (map[sq] === map[sq].toUpperCase()) === whiteToMove),
   });
-  if (!setup && S_ARROWS.length) drawArrowsOn($("sboard"), S_ARROWS, BOARD_FLIP.sboard);
+  // An earlier move always gets an arrow. The latest one only if it was weak:
+  // the highlight already shows it.
+  if (move && (sBrowsing() || !isGoodMove(move.cls)))
+    drawArrowsOn($("sboard"), [{ ...move.last, color: moveColor(move.cls) }], BOARD_FLIP.sboard);
 }
 BOARD_REDRAW.sboard = renderSBoard;
+
+// `cls` is a move's grade, or null when it wasn't graded.
+const isGoodMove = (cls) => !cls || ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(cls);
+const moveColor = (cls) => (!cls ? "#6ea8df" : isGoodMove(cls) ? "#7cc66e" : "#e0934a");
 
 function sDrop(from, to) {
   if (S_MODE === "setup") {
@@ -1755,15 +1854,17 @@ function sDrop(from, to) {
     renderSBoard();
     return;
   }
-  if (S_BUSY) return;
-  const uci = withPromotion(fenPieces(S_FEN), from, to);
-  if (!moveAllowed(S_FEN, uci)) { S_SEL = null; renderSBoard(); return; }
+  if (sLocked()) return;
+  const fen = sViewFen();
+  const uci = withPromotion(fenPieces(fen), from, to);
   S_SEL = null;
-  submitSandboxMove(uci);
+  renderSBoard();              // clears the selection and move hints
+  if (moveAllowed(fen, uci)) submitSandboxMove(uci);
 }
 
 function renderSandbox() {
   renderSBoard();
+  renderSHistory();
   const setup = S_MODE === "setup";
   $("sSetup").classList.toggle("hidden", !setup);
   $("sPlayCtl").classList.toggle("hidden", setup);
@@ -1775,12 +1876,27 @@ function updateSandboxBar() {
   if (S_MODE === "setup") {
     $("sTurn").textContent = "Place pieces, then press “Play from here”";
     $("sStatus").textContent = "";
+    $("sBrowse").classList.add("hidden");
     return;
   }
-  const w = S_FEN.split(" ")[1] === "w";
+  const fen = sViewFen();
+  const w = fen.split(" ")[1] === "w";
   $("sTurn").innerHTML =
     `<span class="turndot ${w ? "white" : "black"}"></span> ${w ? "White" : "Black"} to move`;
-  $("sFenOut").textContent = S_FEN;
+  $("sFenOut").textContent = fen;
+  const move = sViewMove();
+  $("sStatus").textContent = S_BUSY ? (S_ENGINE_OK ? "Grading…" : "") : move ? move.status : "";
+  // Undo takes back the latest move, so it's off while another one is on screen
+  // (but it can always cancel a move that's still being graded).
+  $("sUndo").disabled = sBrowsing() && !S_BUSY;
+  $("sUndo").title = $("sUndo").disabled ? "Go back to the current position to undo" : "";
+  $("sLive").disabled = S_BUSY;
+  $("sBrowse").classList.toggle("hidden", !sBrowsing());
+  if (sBrowsing()) {
+    const later = S_HIST.length - 1 - S_VIEW;
+    $("sBrowseText").innerHTML = `<b>Earlier position</b>, after ${esc(move.label)}. Playing a move here
+      replaces the ${later === 1 ? "move" : `${later} moves`} after it.`;
+  }
 }
 
 function sNote(msg) {
@@ -1794,9 +1910,10 @@ function sSquareClick(sq) {
     renderSBoard();
     return;
   }
-  if (S_BUSY) return;
-  const map = fenPieces(S_FEN);
-  const whiteToMove = S_FEN.split(" ")[1] === "w";
+  if (sLocked()) return;
+  const fen = sViewFen();
+  const map = fenPieces(fen);
+  const whiteToMove = fen.split(" ")[1] === "w";
   const own = (s) => map[s] && (map[s] === map[s].toUpperCase()) === whiteToMove;
   if (S_SEL === null) {
     if (!own(sq)) return;               // pick up a piece of the side to move
@@ -1805,7 +1922,7 @@ function sSquareClick(sq) {
   if (sq === S_SEL) { S_SEL = null; renderSBoard(); return; }
   if (own(sq)) { S_SEL = sq; renderSBoard(); return; }   // reselect
   const uci = withPromotion(map, S_SEL, sq);
-  if (!moveAllowed(S_FEN, uci)) { S_SEL = null; renderSBoard(); return; }
+  if (!moveAllowed(fen, uci)) { S_SEL = null; renderSBoard(); return; }
   submitSandboxMove(uci);
 }
 
@@ -1831,60 +1948,78 @@ function setupFen() {
 
 async function enterPlay() {
   const fen = setupFen();
+  const req = ++S_REQ;
   try {
     const r = await fetch("/api/board/validate?fen=" + encodeURIComponent(fen));
     const v = await r.json();
+    if (req !== S_REQ) return;
+    if (setupFen() !== fen) {  // edited since: this answer is for the old position
+      sNote("The board changed while it was being checked. Press Play from here again.");
+      return;
+    }
     if (!v.valid) { sNote("⚠ " + v.reason); return; }
     S_ENGINE_OK = !!v.engine_available;
-    S_MODE = "play"; S_FEN = fen; S_SEL = null; S_HIST = []; S_LAST = null; S_ARROWS = [];
-    renderSandbox(); renderSHistory();
+    S_MODE = "play"; S_FEN = fen; S_SEL = null; S_HIST = []; S_VIEW = null;
+    renderSandbox();
     if (v.game_over) sNote(v.game_over.text);
     else $("sFeedback").innerHTML = `<div class="hintnote">${
       S_ENGINE_OK ? "Make a move for either side — Stockfish grades each one."
         : "⚙ Stockfish isn't installed, so moves are applied but not graded."}</div>`;
   } catch (e) {
+    if (req !== S_REQ) return;
     sNote("⚠ " + e.message);
   }
 }
 
+// Edit the position on screen. The game stays in the move list until Play is pressed.
 function enterSetup() {
+  const fen = sViewFen();
+  sCancelPending();
   S_MODE = "setup";
-  S_MAP = fenPieces(S_FEN);
-  $("sSideSel").value = S_FEN.split(" ")[1] === "b" ? "b" : "w";
-  S_SEL = null;
+  S_MAP = fenPieces(fen);
+  $("sSideSel").value = fen.split(" ")[1] === "b" ? "b" : "w";
+  S_SEL = null; S_VIEW = null;
   renderSandbox();
+  if (S_HIST.length) $("sFeedback").innerHTML = `<div class="hintnote"><b>Play from here</b> starts a new
+    game and clears the moves below. To go back to your game instead, click one of its moves.</div>`;
+}
+
+// Forget a move that's still being graded; its reply is ignored.
+function sCancelPending() {
+  S_REQ++;
+  S_BUSY = false;
 }
 
 async function submitSandboxMove(uci) {
+  const req = ++S_REQ;
+  const branchAt = S_VIEW;     // playing from an earlier position?
+  const before = sViewFen();
   S_BUSY = true;
-  const before = S_FEN;
-  const whiteMoved = before.split(" ")[1] === "w";
-  $("sStatus").textContent = S_ENGINE_OK ? "Grading…" : "";
+  renderSHistory(); updateSandboxBar();
+  let g = null, problem = "";
   try {
     const r = await fetch(`/api/board/move?fen=${encodeURIComponent(before)}&move=${uci}`);
-    const g = await r.json();
-    if (!r.ok) {
-      sNote((g && g.detail) || "Illegal move — try again.");
-      S_SEL = null; renderSBoard();
-      return;
-    }
-    S_SEL = null;
-    S_FEN = g.new_fen;
-    const ok = !g.graded || ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(g.cls);
-    S_LAST = { from: g.uci.slice(0, 2), to: g.uci.slice(2, 4) };
-    // Only flag a weak move with an arrow; the highlight already shows the move.
-    S_ARROWS = ok ? [] : [{ ...S_LAST, color: "#e0934a" }];
-    renderSBoard();
-    renderSandboxFeedback(g, whiteMoved);
-    pushSHistory(g, before, whiteMoved);
-    updateSandboxBar();
-    if (g.game_over) $("sStatus").textContent = g.game_over.text;
-    else $("sStatus").textContent = g.check ? "Check!" : "";
+    g = await r.json();
+    if (!r.ok) problem = (g && g.detail) || "Illegal move — try again.";
   } catch (e) {
-    sNote("⚠ " + e.message);
-  } finally {
-    S_BUSY = false;
+    problem = "⚠ " + e.message;
   }
+  if (req !== S_REQ) return;   // cancelled, or the board has moved on
+  S_BUSY = false;
+  S_SEL = null;
+  if (problem) {
+    sNote(problem);
+    renderSandbox();
+    return;
+  }
+  // Only now that the move counts do the moves after the earlier position go.
+  if (branchAt !== null) S_HIST.length = branchAt + 1;
+  S_VIEW = null;
+  S_FEN = g.new_fen;
+  const whiteMoved = before.split(" ")[1] === "w";
+  renderSandboxFeedback(g, whiteMoved);
+  pushSHistory(g, before, whiteMoved);
+  renderSandbox();
 }
 
 function renderSandboxFeedback(g, whiteMoved) {
@@ -1916,22 +2051,44 @@ function pushSHistory(g, before, whiteMoved) {
     label: `${moveNo}${whiteMoved ? "." : "…"} ${g.san}`,
     cls: g.graded ? g.cls : null,
     fenBefore: before,
-    lastBefore: S_HIST.length ? S_HIST[S_HIST.length - 1].last : null,
+    fenAfter: g.new_fen,
     last: { from: g.uci.slice(0, 2), to: g.uci.slice(2, 4) },
+    over: !!g.game_over,
+    status: g.game_over ? g.game_over.text : g.check ? "Check!" : "",
     feedback: $("sFeedback").innerHTML,
   });
   renderSHistory();
 }
 
-function renderSHistory(selIdx = S_HIST.length - 1) {
-  $("sHistory").innerHTML = S_HIST.map((h, i) =>
-    `<span class="hmv${i === selIdx ? " on" : ""}" data-i="${i}">${
-      h.cls ? `<span class="ic cls-${esc(h.cls)}"></span>` : ""}${esc(h.label)}</span>`).join("");
-  $("sHistory").querySelectorAll(".hmv").forEach((el) => el.onclick = () => {
-    const h = S_HIST[+el.dataset.i];
-    $("sFeedback").innerHTML = h.feedback;
-    renderSHistory(+el.dataset.i);
-  });
+function renderSHistory() {
+  const box = $("sHistory");
+  const shown = S_MODE === "setup" ? -1 : S_VIEW === null ? S_HIST.length - 1 : S_VIEW;
+  // Redrawing replaces the buttons, so hand keyboard focus to the new one.
+  const focused = document.activeElement && box.contains(document.activeElement)
+    ? document.activeElement.dataset.i : null;
+  box.innerHTML = S_HIST.map((h, i) =>
+    `<button type="button" class="hmv${i === shown ? " on" : ""}${sBrowsing() && i > S_VIEW ? " later" : ""}" data-i="${i}"${
+      i === shown ? ' aria-current="true"' : ""}${S_BUSY ? " disabled" : ""}>${
+      h.cls ? `<span class="ic cls-${esc(h.cls)}"></span>` : ""}${esc(h.label)}</button>`).join("");
+  box.querySelectorAll(".hmv").forEach((el) => el.onclick = () => sShowMove(+el.dataset.i));
+  if (focused !== null) sFocusMove(+focused);
+}
+
+function sFocusMove(i) {
+  const el = $("sHistory").querySelector(`.hmv[data-i="${i}"]`);
+  if (el) el.focus({ preventScroll: true });
+}
+
+// Show the position after move i. The last move is the current position, where
+// play simply continues. Also the way back to the game from setup mode.
+function sShowMove(i) {
+  if (S_BUSY || !S_HIST[i]) return;
+  S_REQ++;                     // drop a "Play from here" check still under way
+  S_MODE = "play";
+  S_VIEW = i === S_HIST.length - 1 ? null : i;
+  S_SEL = null;
+  $("sFeedback").innerHTML = S_HIST[i].feedback;
+  renderSandbox();
 }
 
 function bindSandbox() {
@@ -1947,21 +2104,32 @@ function bindSandbox() {
   };
   $("sPlayBtn").onclick = enterPlay;
   $("sEdit").onclick = enterSetup;
+  $("sLive").onclick = () => {
+    sShowMove(S_HIST.length - 1);
+    sFocusMove(S_HIST.length - 1);   // this button is gone now
+  };
   $("sUndo").onclick = () => {
+    if (S_BUSY) {
+      sCancelPending();
+      S_SEL = null;
+      renderSandbox();
+      $("sFeedback").innerHTML = `<div class="hintnote">Move cancelled. It wasn't played.</div>`;
+      return;
+    }
+    if (sBrowsing()) return;
     const last = S_HIST.pop();
     if (!last) return;
     S_FEN = last.fenBefore;
-    S_SEL = null; S_LAST = last.lastBefore; S_ARROWS = [];
-    renderSBoard(); renderSHistory(); updateSandboxBar();
-    $("sStatus").textContent = "";
+    S_SEL = null;
+    renderSandbox();
     $("sFeedback").innerHTML = `<div class="hintnote">Move undone — it's ${
       S_FEN.split(" ")[1] === "w" ? "White" : "Black"}'s turn again.</div>`;
   };
   $("sFenOut").onclick = () => {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(S_FEN);
+      navigator.clipboard.writeText(sViewFen());
       $("sStatus").textContent = "FEN copied";
-      setTimeout(() => { if ($("sStatus").textContent === "FEN copied") $("sStatus").textContent = ""; }, 1200);
+      setTimeout(() => { if ($("sStatus").textContent === "FEN copied") updateSandboxBar(); }, 1200);
     }
   };
 }

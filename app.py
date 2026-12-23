@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import chess
-from fastapi import FastAPI, HTTPException, Query
+import chess.engine
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -24,11 +25,11 @@ from chessstats import __version__
 from chessstats import profile as player_profile
 from chessstats import ratelimit
 from chessstats.analysis import analyze
-from chessstats.bulk import BulkQueue
+from chessstats.bulk import BulkQueue, DeepQueueFull, VisitorQueueFull
 from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
 from chessstats.details import build_details, enrich_tips
-from chessstats.engine import EngineAnalyzer
+from chessstats.engine import TIMEOUT_MESSAGE, EngineAnalyzer
 from chessstats.pgn import ParsedGame, parse_game
 from chessstats.positions import position_error as _fen_error
 from chessstats.practice import DRILLS, GUIDE
@@ -71,13 +72,17 @@ RATE_LIMITER = ratelimit.RateLimiter(ratelimit.limits_from_env())
 TRUSTED_PROXIES = ratelimit.trusted_proxies_from_env()
 
 
+def _visitor(request: Request) -> str:
+    """The address that rate limits and the Deep queue count a request against."""
+    return ratelimit.client_ip(request.client.host if request.client else None,
+                               request.headers.get("x-forwarded-for"), TRUSTED_PROXIES)
+
+
 @app.middleware("http")
 async def rate_limit(request, call_next):
     group = ratelimit.group_for(request.url.path)
     if group is not None:
-        ip = ratelimit.client_ip(request.client.host if request.client else None,
-                                 request.headers.get("x-forwarded-for"), TRUSTED_PROXIES)
-        allowed, retry = RATE_LIMITER.check(ip, group)
+        allowed, retry = RATE_LIMITER.check(_visitor(request), group)
         if not allowed:
             return JSONResponse(
                 status_code=429,
@@ -93,8 +98,11 @@ async def rate_limit(request, call_next):
 REPORT_CACHE_MAX = _env_int("REPORT_CACHE_MAX", 100)
 GAMES_CACHE_MAX = _env_int("GAMES_CACHE_MAX", 50)
 # How many bulk engine jobs (Deep reports and warm runs together) may run at
-# once. Extra Deep jobs queue; at most WARM_QUEUE_MAX warm runs wait behind them.
+# once. At most DEEP_QUEUE_MAX extra Deep jobs wait, DEEP_QUEUE_PER_VISITOR of
+# them for the same visitor, with at most WARM_QUEUE_MAX warm runs behind them.
 DEEP_JOB_WORKERS = _env_int("DEEP_JOB_WORKERS", 1)
+DEEP_QUEUE_MAX = _env_int("DEEP_QUEUE_MAX", 8)
+DEEP_QUEUE_PER_VISITOR = _env_int("DEEP_QUEUE_PER_VISITOR", 4)
 WARM_QUEUE_MAX = _env_int("WARM_QUEUE_MAX", 4, lo=0)
 
 # Finished reports, so repeated dashboard loads don't re-hit the API.
@@ -104,10 +112,23 @@ _CACHE: BoundedTTLCache[dict] = BoundedTTLCache(REPORT_CACHE_MAX, ttl=600)
 # game's PGN without re-hitting chess.com. Value: ({uuid: raw}, [parsed]).
 _GAMES: BoundedTTLCache[tuple] = BoundedTTLCache(GAMES_CACHE_MAX, ttl=1800)
 
-# Background Deep report jobs, keyed by job id. Value: a status dict.
+# Background Deep report jobs, keyed by job id. Value: a status dict. Jobs that
+# are waiting or running are kept in _ACTIVE_JOBS, which the queue's limits keep
+# small, so they can't expire or be evicted. Finished ones move to _JOBS.
+_ACTIVE_JOBS: Dict[str, dict] = {}
 _JOBS: BoundedTTLCache[dict] = BoundedTTLCache(REPORT_CACHE_MAX, ttl=1800)
 _JOBS_LOCK = threading.Lock()
-_BULK = BulkQueue(slots=DEEP_JOB_WORKERS, max_waiting_warm=WARM_QUEUE_MAX)
+_BULK = BulkQueue(slots=DEEP_JOB_WORKERS, max_waiting_warm=WARM_QUEUE_MAX,
+                  max_waiting_deep=DEEP_QUEUE_MAX,
+                  max_deep_per_visitor=DEEP_QUEUE_PER_VISITOR)
+
+# Job ids given to refused Deep requests, and what /api/deep-job says for them.
+# They are fixed, so a refusal is never stored.
+_REFUSED_JOBS = {
+    "busy": "Deep analysis is busy with other requests. Please try again in a few minutes.",
+    "busy-visitor": "You already have Deep analysis waiting. Please try again when it "
+                    "has finished.",
+}
 
 # Background pre-warming: username -> "queued" or "running".
 _WARM_LOCK = threading.Lock()
@@ -178,6 +199,7 @@ def index():
 
 @app.get("/api/report")
 def report(
+    request: Request,
     username: str = Query(..., min_length=1),
     limit: int = Query(60, ge=5, le=300),
     time_class: Optional[str] = Query(None, description="comma list: blitz,rapid,..."),
@@ -239,7 +261,12 @@ def report(
                 result = _build_report(ctx, analyzer.analyze(parsed), now)
                 _CACHE.set(cache_key, result)
                 return result
-            job = _start_deep_job(cache_key, analyzer, ctx)
+            try:
+                job = _start_deep_job(cache_key, analyzer, ctx, _visitor(request))
+            except DeepQueueFull as e:
+                result = _build_report(ctx, {}, now)
+                result["meta"]["deep"] = _refused_view(e)
+                return result       # not cached, so the next load asks again
             result = _build_report(ctx, {}, now)
             deep = _job_view(job, include_result=False)
             if deep["status"] == "done":    # finished meanwhile; the page won't poll
@@ -307,36 +334,62 @@ def _update_profile(username: str, parsed: List[ParsedGame], evals: dict) -> Opt
         return None
 
 
-def _start_deep_job(cache_key: str, analyzer: EngineAnalyzer, ctx: dict) -> dict:
-    """Start (or join) the background Deep job for this report key."""
+def _start_deep_job(cache_key: str, analyzer: EngineAnalyzer, ctx: dict,
+                    visitor: str = "") -> dict:
+    """Start (or join) the background Deep job for this report key. Raises
+    DeepQueueFull, leaving no trace of the job, if it can't be queued."""
     job_id = hashlib.sha1(cache_key.encode()).hexdigest()[:16]
-    with _JOBS_LOCK:
-        job = _JOBS.get(job_id)
-        if job is not None and job["status"] in ("queued", "running"):
-            return job
-        job = {"id": job_id, "status": "queued", "analyzer": analyzer,
-               "games": ctx["parsed"][: analyzer.max_games],
-               "result": None, "error": None}
-        _JOBS.set(job_id, job)
+    job = {"id": job_id, "status": "queued", "analyzer": analyzer,
+           "games": ctx["parsed"][: analyzer.max_games],
+           "result": None, "error": None}
+
+    def finish(status: str) -> None:
+        with _JOBS_LOCK:
+            job["status"] = status
+            _JOBS.set(job_id, job)
+            _ACTIVE_JOBS.pop(job_id, None)
 
     def run():
         job["status"] = "running"
         try:
             evals = analyzer.analyze(ctx["parsed"])
+            if not evals:
+                raise RuntimeError("Stockfish stopped responding. Please try again later."
+                                   if analyzer.timeouts else
+                                   "Stockfish couldn't analyse any of these games.")
             result = _build_report(ctx, evals, time.time())
-            _CACHE.set(cache_key, result)
+            # Cut short by a hanging engine: show it, but let the next load retry.
+            if not analyzer.gave_up:
+                _CACHE.set(cache_key, result)
             job["result"] = result
-            job["status"] = "done"
+            finish("done")
         except BaseException as e:      # never leave the page polling "running"
             job["error"] = f"Deep analysis failed: {e}"
-            job["status"] = "error"
+            finish("error")
 
-    try:
-        _BULK.submit_deep(run)
-    except RuntimeError as e:   # no thread available
-        job["error"] = f"Deep analysis failed: {e}"
-        job["status"] = "error"
+    # Submitted under the lock, so nobody can join a job that is then refused.
+    with _JOBS_LOCK:
+        active = _ACTIVE_JOBS.get(job_id)
+        if active is not None:
+            return active
+        try:
+            _BULK.submit_deep(run, visitor)
+            _ACTIVE_JOBS[job_id] = job
+        except RuntimeError as e:       # no thread available
+            job["error"] = f"Deep analysis failed: {e}"
+            job["status"] = "error"
+            _JOBS.set(job_id, job)
     return job
+
+
+def _refused_view(refusal: DeepQueueFull) -> dict:
+    """`meta.deep` for a Deep request that was refused. The status is "queued"
+    because of how the page works: it shows that as "queued behind other
+    requests", then polls the job id and shows the error it gets. Any other
+    status would first be shown as a running analysis."""
+    job_id = "busy-visitor" if isinstance(refusal, VisitorQueueFull) else "busy"
+    return {"job": job_id, "status": "queued", "busy": True,
+            "error": _REFUSED_JOBS[job_id]}
 
 
 def _job_view(job: dict, include_result: bool = True) -> dict:
@@ -359,7 +412,10 @@ def _job_view(job: dict, include_result: bool = True) -> dict:
 @app.get("/api/deep-job")
 def deep_job(job: str = Query(..., min_length=1, max_length=64)):
     """Progress of a background Deep report; includes the report once done."""
-    entry = _JOBS.get(job)
+    if job in _REFUSED_JOBS:
+        return {"job": job, "status": "error", "error": _REFUSED_JOBS[job]}
+    with _JOBS_LOCK:
+        entry = _ACTIVE_JOBS.get(job) or _JOBS.get(job)
     if entry is None:
         raise HTTPException(status_code=404,
                             detail="That deep analysis has expired. Please re-run Analyze.")
@@ -443,8 +499,15 @@ def review(
     pg = parse_game(raw, uname)
     if pg is None:
         raise HTTPException(status_code=422, detail="Could not parse that game.")
-    review = analyzer.review_game(pg, depth=_search_depth(depth, REVIEW_DEPTH),
-                                  focus_cause=focus)
+    try:
+        review = analyzer.review_game(pg, depth=_search_depth(depth, REVIEW_DEPTH),
+                                      focus_cause=focus)
+    except TimeoutError:
+        raise HTTPException(status_code=503, detail=TIMEOUT_MESSAGE)
+    except (chess.engine.EngineError, OSError):
+        log.exception("Game review failed")
+        raise HTTPException(status_code=503,
+                            detail="The engine couldn't analyse that game. Please try again.")
     review["white"] = raw.get("white", {})
     review["black"] = raw.get("black", {})
     review["time_class"] = raw.get("time_class")
@@ -545,6 +608,9 @@ def trainer_answer(body: TrainerAnswer):
     analyzer = EngineAnalyzer.create()
     graded = analyzer.grade_move(card["fen"], mv.uci(),
                                  depth=_search_depth(None, REVIEW_DEPTH)) if analyzer else None
+    if graded and graded.get("timed_out") and mv.uci() != card["best_uci"]:
+        # The move may well be good, so don't count it as a miss.
+        raise HTTPException(status_code=503, detail=TIMEOUT_MESSAGE)
     if graded and not graded.get("error"):
         correct = graded["cls"] in GOOD_CLASSES
         out.update(cls=graded["cls"], comment=graded["comment"], coach=graded["coach"],
@@ -658,6 +724,8 @@ def board_move(
         # The board answers every move, so it searches no deeper than a review.
         depth = _search_depth(depth, min(12, REVIEW_DEPTH))
         result = analyzer.grade_move(fen, mv.uci(), depth=depth)
+        if result.get("timed_out"):
+            raise HTTPException(status_code=503, detail=TIMEOUT_MESSAGE)
         if not result.get("error"):
             out.update(result, depth=depth)
             out["graded"] = True

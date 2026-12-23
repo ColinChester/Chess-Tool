@@ -36,8 +36,7 @@ class BulkQueue:
             if self._running >= self._slots:
                 self._deep.append(job)
                 return
-            self._running += 1
-        self._start(job)
+            self._start(job)
 
     def submit_warm(self, job: Job) -> bool:
         """Like submit_deep, but behind every Deep job. Returns False, without
@@ -48,8 +47,7 @@ class BulkQueue:
                     return False
                 self._warm.append(job)
                 return True
-            self._running += 1
-        self._start(job)
+            self._start(job)
         return True
 
     def deep_waiting(self) -> bool:
@@ -57,12 +55,15 @@ class BulkQueue:
         return bool(self._deep)
 
     def _start(self, job: Job) -> None:
-        """Start a thread for a slot that was just taken."""
+        """Take a slot and start its thread. The caller holds the lock until
+        the thread is known to run, so that no other job can queue behind a
+        slot that is then given back. (`_work` needs the lock only after its
+        first job, and start() doesn't wait for that.)"""
+        self._running += 1
         try:
             Thread(target=self._work, args=(job,), daemon=True).start()
         except BaseException:
-            with self._lock:
-                self._running -= 1
+            self._running -= 1
             raise
 
     def _work(self, job: Job) -> None:

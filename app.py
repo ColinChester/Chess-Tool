@@ -241,7 +241,10 @@ def report(
                 return result
             job = _start_deep_job(cache_key, analyzer, ctx)
             result = _build_report(ctx, {}, now)
-            result["meta"]["deep"] = _job_view(job, include_result=False)
+            deep = _job_view(job, include_result=False)
+            if deep["status"] == "done":    # finished meanwhile; the page won't poll
+                return job["result"]
+            result["meta"]["deep"] = deep
             # Not cached: the next load should pick up the finished deep report.
             return result
 
@@ -324,7 +327,7 @@ def _start_deep_job(cache_key: str, analyzer: EngineAnalyzer, ctx: dict) -> dict
             _CACHE.set(cache_key, result)
             job["result"] = result
             job["status"] = "done"
-        except Exception as e:
+        except BaseException as e:      # never leave the page polling "running"
             job["error"] = f"Deep analysis failed: {e}"
             job["status"] = "error"
 

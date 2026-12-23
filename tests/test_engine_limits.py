@@ -46,7 +46,8 @@ class FakeStockfish:
         self.started: queue.Queue = queue.Queue()
         self.order: list[str] = []
         self.gates: dict[str, threading.Event] = {}
-        self.broken: set[str] = set()       # users whose whole run raises
+        self.broken: set[str] = set()       # users whose whole run raises `error`
+        self.error: BaseException = RuntimeError("engine exploded")
         self.active = self.peak = 0
         self.lock = threading.Lock()
 
@@ -73,7 +74,7 @@ class FakeStockfish:
                     if user in fake.broken:
                         fake.started.put(user)
                         assert fake.gate(user).wait(WAIT)
-                        raise RuntimeError("engine exploded")
+                        raise fake.error
                     return super().analyze(games, *args, **kwargs)
                 finally:
                     with fake.lock:
@@ -218,8 +219,11 @@ def test_failed_warm_run_frees_its_slot(api, sf):
     assert status(api, "a")["state"] == "idle"
 
 
-def test_failed_deep_job_reports_the_error_and_frees_its_slot(api, sf):
+@pytest.mark.parametrize("error", [RuntimeError("engine exploded"),
+                                   SystemExit("engine exploded")])
+def test_failed_deep_job_reports_the_error_and_frees_its_slot(api, sf, error):
     sf.broken.add("a")
+    sf.error = error
     job = report(api, "a", deep=True)["meta"]["deep"]["job"]
     assert sf.next_started() == "a"
     report(api, "b")
@@ -266,6 +270,40 @@ def test_slot_is_returned_if_its_thread_cannot_start(no_threads):
     done = threading.Event()
     assert q.submit_warm(done.set)
     assert done.wait(WAIT)
+
+
+def test_job_submitted_while_another_thread_fails_to_start_still_runs(monkeypatch):
+    """The second job must not queue behind a slot that is about to vanish."""
+    q = bulk.BulkQueue(slots=1, max_waiting_warm=0)
+    done = threading.Event()
+    second = threading.Thread(target=lambda: q.submit_deep(done.set), daemon=True)
+
+    class FailsOnce(threading.Thread):
+        def start(self):
+            monkeypatch.setattr(bulk, "Thread", threading.Thread)
+            second.start()
+            second.join(0.2)    # time to queue, unless it is made to wait
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(bulk, "Thread", FailsOnce)
+    with pytest.raises(RuntimeError):
+        q.submit_deep(lambda: None)
+    assert done.wait(2)
+
+
+def test_deep_job_that_finishes_during_the_request_is_returned(api, sf, monkeypatch):
+    """The page doesn't poll a job reported as done, so its result has to be
+    in the response."""
+    real = app_module._build_report
+
+    def slow_quick_report(ctx, evals, now):
+        if not evals:                   # the quick report, on the request thread
+            sf.gate("a").set()
+            drain()
+        return real(ctx, evals, now)
+
+    monkeypatch.setattr(app_module, "_build_report", slow_quick_report)
+    assert report(api, "a", deep=True)["meta"]["engine_games"] == 2
 
 
 def test_report_still_answers_if_no_thread_can_start(sf, no_threads):

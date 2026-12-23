@@ -26,6 +26,11 @@ def test_render_blueprint_uses_the_free_plan_and_small_engine_settings():
         assert line in text
 
 
+def test_render_blueprint_deploys_only_after_ci_passes():
+    text = (ROOT / "render.yaml").read_text()
+    assert "autoDeployTrigger: checksPass" in text
+
+
 def test_render_blueprint_caps_depth_and_queued_warm_runs():
     text = (ROOT / "render.yaml").read_text()
     assert 'key: MAX_DEPTH\n        value: "10"' in text

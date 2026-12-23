@@ -227,7 +227,7 @@ docker run -p 8000:8000 -v chess-stats-cache:/app/.cache chess-stats
 `render.yaml` is a Render Blueprint for its free web service: in the Render
 dashboard choose **New > Blueprint** and pick this repository (or use the
 button above). Render asks for `CHESSCOM_CONTACT` once, builds the Docker
-image, and redeploys on every push to `main`.
+image, and redeploys each push to `main` once its GitHub checks pass.
 
 The free instance is small, so the Blueprint lowers the engine settings below
 (one Stockfish thread, small hash tables, depth 8 for reports and at most 10

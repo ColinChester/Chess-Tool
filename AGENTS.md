@@ -17,8 +17,15 @@ Setup: follow "Setup & run" in `README.md`. Then:
 - Run one test file: add its path, e.g. `tests/test_pgn.py`
 - Browser tests (`tests/browser/`) skip locally unless Chromium is installed
   (`uv run --no-project --python 3.11 --with-requirements requirements-dev.txt playwright install chromium`),
-  and fail in CI if the browser is missing.
+  and fail in CI if the browser is missing. When writing one, call
+  `page.set_default_timeout(5000)`, because the default wait is 30 seconds. The
+  fake clock keeps running after `page.clock.install()`; add
+  `page.clock.pause_at()` when a test counts timer ticks.
 - Check the frontend's syntax: `node --check static/app.js`
+- To reuse a long command, wrap it in a function: `t() { uv run ... "$@"; }`.
+  The shell is zsh, which runs an unquoted `$CMD` as one word, so a command
+  stored in a variable never starts.
+- Search with `grep`; some agents' shells don't have `rg`.
 
 Python 3.11 is the version used by CI and the Docker image.
 
@@ -47,10 +54,24 @@ Python 3.11 is the version used by CI and the Docker image.
 
 ## Git and safety
 
-- Work on a branch and open a PR. Don't commit directly to `main`: every push
-  to `main` redeploys the live site on Render.
+- Before starting a fix, run `gh pr list`. If an open PR already makes the
+  change, stop and tell the user.
+- Work on a branch and open a PR. Don't commit directly to `main`: a push to
+  `main` redeploys the live site on Render once its checks pass.
+- Open the PR as a draft (`gh pr create --draft`). Mark it ready (`gh pr ready`)
+  once the other agent's review is back and every finding is fixed or rejected
+  with a reason. Merge, or recommend merging, only PRs that are ready. The user
+  can waive the review.
 - This repo is public. Never commit secrets, `.cache/`, or local agent settings
   such as `.claude/settings.json`.
-- Keep a PR to one topic, and run the tests before opening it.
+- Keep a PR to one topic. Run the full test suite on its final commit and report
+  the result.
 - When another agent may be working at the same time, use a separate worktree
   and stay within the files your task names.
+
+## Briefing another agent
+
+- Confirm on `origin/main` that each feature the brief mentions exists. Old
+  branches hold work that was never merged.
+- Give a reviewer the original brief, the base and head commits, and the
+  `git diff` command to run. Pasting the diff is slow.

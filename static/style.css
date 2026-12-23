@@ -182,6 +182,7 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 
 /* chart frames (fixed heights so the two top cards line up) */
 .chartbox { position: relative; width: 100%; }
+.chartnote { margin: 0; padding: 24px 12px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .radarbox { height: 330px; }
 .ratingbox { height: 170px; }
 .statcol { display: flex; flex-direction: column; }

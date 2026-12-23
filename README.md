@@ -175,14 +175,17 @@ Deep-link: `http://127.0.0.1:8000/?u=YOUR_USERNAME`.
 
 ```bash
 pip install -r requirements-dev.txt
+playwright install chromium   # optional locally; needed to run tests/browser/
 pytest
 ```
 
 The suite covers PGN/move parsing, the six skill scores, the Board and
-practice endpoints and the engine cache. It never calls chess.com and forces
-Stockfish off, so it runs the same everywhere; the one deep-job test that needs
-a real Stockfish binary skips without it. GitHub Actions runs it on every push to `main` and every PR
-(`.github/workflows/tests.yml`).
+practice endpoints, the engine cache, and Playwright browser checks in
+`tests/browser/`. It never calls chess.com and forces Stockfish off, so it runs
+the same everywhere; the one deep-job test that needs a real Stockfish binary
+skips without it, and `tests/browser/` skips locally if Chromium is not
+installed. GitHub Actions installs Chromium and runs the full suite on every
+push to `main` and every PR (`.github/workflows/tests.yml`).
 
 ## Deploy (Docker)
 

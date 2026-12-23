@@ -15,6 +15,9 @@ Setup: follow "Setup & run" in `README.md`. Then:
 - Run all tests, with no setup needed beyond `uv`:
   `uv run --no-project --python 3.11 --with-requirements requirements-dev.txt pytest -q`
 - Run one test file: add its path, e.g. `tests/test_pgn.py`
+- Browser tests (`tests/browser/`) skip locally unless Chromium is installed
+  (`uv run --no-project --python 3.11 --with-requirements requirements-dev.txt playwright install chromium`),
+  and fail in CI if the browser is missing.
 - Check the frontend's syntax: `node --check static/app.js`
 
 Python 3.11 is the version used by CI and the Docker image.

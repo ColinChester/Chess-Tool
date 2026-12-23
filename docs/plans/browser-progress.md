@@ -28,15 +28,15 @@ schedules work.
 - `browser`: the server stores nothing about players, whatever `PROFILE_DB` says.
   `render.yaml` uses this.
 
-`index()` stamps the mode into the page, so the Practice tab knows it before any report
+`index()` stamps the mode into the page as `<meta name="progress-store">`, so the Practice tab knows it before any report
 has run.
 
 **The server keeps the rules but is stateless in `browser` mode.**
 
 | Step | What happens |
 |---|---|
-| Deep report finishes | The report has `focus_habit: null` and `progress_facts`: per game `{uuid, end_time, causes}`; per mistake the same fields as today's `cards` table (including `what` and `ask`) plus the display fields from `card_view`. These are facts about public games, the same for every visitor, so the shared cache stays safe. About 40 KB per report on Render. |
-| Page receives it | Saves new games and new cards, due now. Existing cards keep their schedule. |
+| Deep report finishes | The report has `focus_habit: null` and `progress_facts`: per game `{uuid, end_time, causes}`; per mistake the lasting fields of today's `cards` table (including `what` and `ask`) plus the display fields from `card_view`. The schedule (`level`, `due_at`, `last_result`, `created_at`) is the visitor's, so the page adds it. These are facts about public games, the same for every visitor, so the shared cache stays safe. About 40 KB per report on Render. |
+| Page receives it | Saves the games, replacing earlier copies as SQLite does, and new cards, due now. Existing cards keep their schedule. |
 | Focus habit | `POST /api/progress/focus` with the newest 1,000 games and the saved habits. The server sorts the games by `(end_time, uuid)` as SQLite does, and returns the habit to show plus only the habits that changed. |
 | Cards due | Chosen in the page, with no request: due now, focus habit first, then oldest. |
 | Answering a card | `POST /api/progress/answer` with that one card and the move. Returns the grade, the new level and the **delay in seconds** until the card is due. |
@@ -96,20 +96,28 @@ progress, Practice shows a small picker, so looking up someone else never hides 
 - `/api/progress/*` refuses bodies over 512 KB, counted as they are read, not from the
   `Content-Length` header.
 - `focus`: at most 1,000 games, known causes only, counts of zero or more.
+- With the full 1,000 games, older ones may be missing, so `focus` leaves out the "you
+  graduated" line for a habit that started before the oldest game sent. Otherwise it
+  would claim a rate it can't know.
+- Refusals are one short message. The framework's usual reply repeats the bad input for
+  every error, which can be much bigger than the request.
 - `answer`: valid id and UCI patterns, `positions.position_error` and game-over checks
   before Stockfish sees the position, level within range. It joins `ENGINE_PATHS`.
 - Grading, including auto-queening and not counting a timeout as a miss, moves into one
   helper used by both the old and new answer routes.
-- In `browser` mode the old `/api/trainer/*` routes report that they are off.
+- In `browser` mode the old `/api/trainer/*` routes report that they are off. In `server`
+  mode the new routes do.
 
 ## Keeping Neon possible
 
-- `profile.py` splits into rules that work on plain data, and a small storage layer
-  (SQLite now). Neon would be a second storage layer with the same methods.
+- The rules move to `progress.py` and work on plain data. `profile.py` stays as a small
+  storage layer (SQLite now). Neon would be a second storage layer with the same methods.
 - Browser records and backups hold every field of today's tables, with keys that are
   unique across devices, so they can be imported.
 - The page already goes through `Progress`. With Neon it could go back to server-style
   calls, plus a private key per visitor and a one-time upload of what the browser holds.
+- The storage decides which habit is newest: SQLite by its row number, as before, and the
+  browser by `started_at`.
 - Nothing for Neon is built now: no keys, no unused settings.
 
 ## Delivery: two PRs
@@ -145,3 +153,16 @@ stamp, the two routes, `progress_facts` and the README entries. The default stay
 - **Done differently:** the critique offered a 2,000-game limit or sending only the games
   a habit needs. Sending the newest 1,000 is simpler (about 170 KB) and covers far more
   than the 20 games used to choose a habit.
+
+## Changed while building PR 1
+
+`README.md` ("Progress kept in the browser") has the exact shapes PR 2 needs. The text
+above is up to date; these points differ from the version the user approved:
+
+- `progress_facts` leaves out the schedule fields, so nothing that looks like a visitor's
+  progress is in the shared cache. The page sets them when it saves a new card.
+- Games are replaced by `uuid`, not only added, to match SQLite.
+- `focus` leaves out a claim it can't support when it was sent only the newest 1,000 games.
+- The new routes are off in `server` mode.
+- The page sets `updated_at` on cards and habits. The server ignores it.
+- An answer such as `a1a1` crashed the old route with a 500. Both routes now return 422.

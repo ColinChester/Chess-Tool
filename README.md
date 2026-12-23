@@ -251,6 +251,7 @@ every restart.
 | `DEEP_QUEUE_PER_VISITOR` | `4` | How many of those may be waiting for the same visitor (at least 1). Visitors are told apart as for the rate limits, so set `RATE_LIMIT_TRUSTED_PROXIES` correctly. |
 | `WARM_QUEUE_MAX` | `4` | Pre-warming runs that may wait for a free slot; more are skipped. `0` pre-warms only when a slot is free. |
 | `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history, mistake deck). `off` disables profiles: nothing is stored. |
+| `PROGRESS_STORE` | `server` | Who keeps players' progress. `server` uses the `PROFILE_DB` file. `browser` is for public hosting: the server stores nothing about players, whatever `PROFILE_DB` says, the `/api/trainer/*` routes are off and the `/api/progress/*` routes are on. The page doesn't support `browser` yet, so it would show no focus habit or mistake deck. |
 | `ENGINE_THREADS` | number of CPUs | Threads for the review/grading engine; bulk analysis runs one fewer single-threaded process. Lower it on a small host. |
 | `ENGINE_HASH_MB` / `ENGINE_BULK_HASH_MB` | `256` / `64` | Stockfish hash table size (MB) for the review/grading engine and for each bulk process. |
 | `ENGINE_DEPTH` / `REVIEW_DEPTH` | `12` / `14` | Search depth for report analysis and for move-by-move reviews and grading. |
@@ -258,7 +259,7 @@ every restart.
 | `ENGINE_SEARCH_TIMEOUT` | `120` | Seconds Stockfish may spend on one position before it is treated as hung and killed. The result is an error, never a shallower search. Keep it far above your slowest normal search: raise it for deep searches on a slow machine. |
 | `WARM_THRESHOLD` | `40` | Recent games analysed in the background (and in a Deep report). |
 | `RATE_LIMIT_REPORT` | `10` | Reports (`/api/report`) each visitor may request per minute. Reports call chess.com and start background engine work. |
-| `RATE_LIMIT_ENGINE` | `30` | Stockfish calls (review, drill grading, Board moves, trainer answers) per visitor per minute. |
+| `RATE_LIMIT_ENGINE` | `30` | Stockfish calls (review, drill grading, Board moves, mistake-card answers) per visitor per minute. |
 | `RATE_LIMIT_API` | `240` | Other API calls per visitor per minute, including the page's progress polling. |
 | `RATE_LIMIT_TRUSTED_PROXIES` | `0` | How many proxies sit in front of the app and append to `X-Forwarded-For`. Leave at `0` when visitors connect directly; set it (usually `1`) behind a hosting platform's proxy or a tunnel so each visitor is counted separately. |
 
@@ -278,16 +279,17 @@ Where an endpoint takes `depth` (8 to 20), it is lowered to the server's
 `REVIEW_DEPTH` (for `/api/board/move`, at most 12).
 
 If Stockfish takes longer than `ENGINE_SEARCH_TIMEOUT` on a position, it is
-killed and `/api/review`, `/api/practice/grade`, `/api/board/move` and
-`/api/trainer/answer` return 503 with a `detail` to show; the next request
+killed and `/api/review`, `/api/practice/grade`, `/api/board/move`,
+`/api/trainer/answer` and `/api/progress/answer` return 503 with a `detail` to show; the next request
 starts a new engine. A trainer card isn't rescheduled in that case. (If the
 answer is the card's stored engine move, it counts as correct without Stockfish.)
 
 - `GET /api/report?username=NAME&limit=60&time_class=blitz,rapid&engine=false`
   → `overall_skill`, `skills[]`, `overall`, `details`, `games[]`, `tips[]`, `player`,
   and `focus_habit` (`{key, label, kind, if_then, baseline_per_game,
-  current_per_game, games_since_start, status, recent_wins[]}`, or `null` without
-  engine data).
+  current_per_game, games_since_start, started_at, status, recent_wins[]}`, or `null`
+  without engine data). With `PROGRESS_STORE=browser`, `focus_habit` is always `null`
+  and there is also `progress_facts` (see below).
   Also kicks off background engine pre-warming for the user.
   With `engine=true` and games still to analyse, this is the statistical report
   plus `meta.deep`: `{job, status, total, cached}`, to follow with
@@ -326,6 +328,90 @@ answer is the card's stored engine move, it counts as correct without Stockfish.
   en passant, promotion) and returns the new FEN, check/game-over state, and
   an engine grade for the move when Stockfish is available.
 
+### Progress kept in the browser
+
+With `PROGRESS_STORE=browser` the server applies the rules and the page keeps the
+records. The page can read the mode before any report has run, from
+`<meta name="progress-store" content="server">` (or `browser`) in its `<head>`.
+
+All times are Unix seconds. `CAUSE` is a key of `CAUSES` in
+[`chessstats/motifs.py`](chessstats/motifs.py), such as `hung_piece`.
+
+**`progress_facts`** is in every report in this mode (and absent in `server`
+mode). It is `null` unless the report has engine data, so a quick report shown
+while a Deep job runs has `null`, and the job's `result` has the facts:
+
+```
+{"games": [{"uuid": "...", "end_time": 1700000000, "causes": {CAUSE: 2}}],
+ "cards": [{"card_id", "fen", "best_uci", "best_san", "played_uci", "played_san",
+            "cause", "what", "ask",
+            "side", "cause_label", "kind", "prompt", "hints"}]}
+```
+
+- `games` has every game the engine analysed. `causes` is `{}` for a game with no
+  named mistakes; save those too, because rates are per game. Save each game under
+  its `uuid`, replacing an earlier copy.
+- `card_id` is 40 hex digits and is the same for the same position and wrong move.
+  `best_san`, `played_san`, `cause`, `what`, `ask`, `cause_label` and `kind` can be
+  `null`. `side` is `white` or `black`, `prompt` is a string and `hints` has up to
+  three strings, as in `/api/trainer/due`.
+- The facts are the same for every visitor and hold no schedule. For a `card_id`
+  that isn't saved yet, the page adds `level: 0`, `last_result: null`, and `due_at`
+  and `created_at` set to now. A saved card keeps its schedule.
+- To match `server` mode, the cards due are those whose `due_at` is not `null` and
+  not later than now, ordered by: `cause` equal to the active habit's `habit_key`
+  first, then `due_at`, `created_at` and `card_id`.
+
+**`POST /api/progress/focus`** works out the focus habit. Send it after saving the
+facts from a report:
+
+```
+{"games": [{"uuid", "end_time", "causes"}],
+ "habits": [{"habit_key": CAUSE, "started_at": 1700000000.25, "baseline_per_game": 0.5,
+             "status": "active" or "graduated", "graduated_at": null or 1700900000.5}]}
+```
+
+- `games`: at most 1,000, in any order. With more saved, send the newest by
+  `end_time`, then `uuid`. `end_time` and the counts in `causes` are whole numbers
+  of zero or more.
+- `habits`: all the player's saved habits, in any order (at most 500; past that,
+  send the active one and the newest). It may be left out if there are none.
+  `graduated_at` is a time for a `graduated` habit and `null` for an `active` one.
+  If two are active, the one with the later `started_at` counts.
+
+→ `{"focus_habit": ..., "changed_habits": [...]}`. `focus_habit` has the same shape
+as in `/api/report`, or is `null` if there is nothing to work on. `changed_habits`
+holds whole habit records, shaped like those in the request: a habit that just
+started or just graduated. It is empty when nothing changed. Save each one under
+`habit_key` and `started_at`, which never change once a habit has started. When
+`focus_habit.status` is `graduated`, no habit is active until the next request,
+which starts one.
+
+With exactly 1,000 games sent, `recent_wins` leaves out a graduated habit that
+started before the oldest of them, because its final rate can't be worked out.
+`games_since_start` and the current rate also count only the games sent.
+
+**`POST /api/progress/answer`** grades a move for one card:
+
+```
+{"card": {"card_id", "fen", "best_uci", "what", "level"}, "uci": "e2e4"}
+```
+
+`what` may be `null` or left out. `level` is 0 to 6; a retired card (level 7) is
+refused. A pawn move to the last rank without a promotion piece becomes a queen.
+
+→ the same fields as `/api/trainer/answer`, plus `delay_seconds`: how long until the
+card is due, or `null` if it is `retired`. Save the new `level`, `due_at` as now plus
+`delay_seconds` (or `null`), and `last_result` as `correct` or `wrong`. This is a
+Stockfish call for the rate limits.
+
+Both routes ignore fields they don't list, so saved records can be sent as they
+are. `detail` is always one string to show, and after any error nothing should be
+saved. Errors: 409 if the game is already over at the card's position; 413 for a
+body over 512 KB; 422 for a bad field, an unplayable position or an illegal move;
+429 over the rate limit; 503 if Stockfish took too long, or if the server is in
+`server` mode.
+
 ## Project layout
 
 ```
@@ -342,8 +428,9 @@ chessstats/
   practice.py           curated fundamentals guide + drill positions
   positions.py          checks a position is playable before it reaches the engine
   ratelimit.py          per-visitor request budgets for public hosting
-  profile.py            player profile (SQLite): mistake history, weekly focus habit,
-                        own-mistake trainer cards (spaced repetition)
+  progress.py           rules for the weekly focus habit and the own-mistake trainer
+                        cards (spaced repetition), on plain data
+  profile.py            player profile (SQLite): stores mistake history, habits and cards
 static/                 dashboard (HTML/CSS/JS, Chart.js) — Analysis / Practice / Board tabs
 .cache/engine/          per-game engine results (auto-created)
 .cache/profiles.sqlite3 player profiles (auto-created; PROFILE_DB)

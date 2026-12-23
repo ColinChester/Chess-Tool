@@ -30,6 +30,7 @@ ENV_VARS = {"report": "RATE_LIMIT_REPORT", "engine": "RATE_LIMIT_ENGINE",
 
 ENGINE_PATHS = frozenset({
     "/api/review", "/api/practice/grade", "/api/board/move", "/api/trainer/answer",
+    "/api/progress/answer",
 })
 
 

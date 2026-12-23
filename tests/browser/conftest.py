@@ -66,6 +66,7 @@ def _env_without_stockfish(profile_db_path: Path, port: int) -> dict[str, str]:
     path_parts = env.get("PATH", "").split(os.pathsep)
     cleaned = [p for p in path_parts if p and not (Path(p) / "stockfish").exists()]
     env["PATH"] = os.pathsep.join(cleaned)
+    env.pop("PROGRESS_STORE", None)
     env["PROFILE_DB"] = str(profile_db_path)
     env["TEST_SERVER_PORT"] = str(port)
     # Every test shares one address, so the suite would run into the request limits.

@@ -21,6 +21,7 @@ from typing import Dict, List, Optional
 
 import chess
 
+from .engine import CLAMP
 from .pgn import ParsedGame
 
 # A score on a 0-100 scale where 50 == "about average for this heuristic".
@@ -118,7 +119,9 @@ def _expected_score_pct(cp: float) -> float:
     This is the usual Elo-style curve: 0 -> 50, +100 -> 64, +300 -> 85, and
     the mirror image when behind. It flattens out at 0 and 100, so a mate score
     or a huge material lead counts little more than a clearly won position.
+    Anything past CLAMP (the value of a mate) counts the same as a mate.
     """
+    cp = max(-CLAMP, min(CLAMP, cp))
     return 100 / (1 + 10 ** (-cp / 400))
 
 

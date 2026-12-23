@@ -55,6 +55,20 @@ def test_openings_engine_score_follows_the_move15_eval():
     assert score(-100) == pytest.approx(36.0, abs=0.1)
 
 
+@pytest.mark.parametrize("cp,expected", [(-1_000_000, 0), (1_000_000, 100)])
+def test_openings_score_survives_absurd_evals(cp, expected):
+    s = score_openings([game("a", "draw")], {"a": GameEval(move15_eval=cp)})
+    assert s["score"] == pytest.approx(expected, abs=0.5)
+
+
+def test_openings_scores_only_the_evaluated_games():
+    # The deep pass covers the newest games only; the rest have no eval.
+    games = [game("a", "draw"), game("b", "win"), game("c", "win")]
+    s = score_openings(games, {"a": GameEval(move15_eval=0)})
+    assert s["score"] == 50.0
+    assert s["stats"]["games_scored"] == 1
+
+
 def test_openings_one_extreme_eval_counts_as_one_game():
     games = [game(str(i), "draw") for i in range(10)]
     evals = {str(i): GameEval(move15_eval=0) for i in range(10)}
@@ -86,6 +100,16 @@ def test_openings_panel_skips_games_that_ended_before_move_15():
     games = [game("mate", "win", plies=7), game("full", "loss")]
     evals = {"mate": GameEval(move15_eval=1000), "full": GameEval(move15_eval=-50)}
     assert openings_detail(games, evals)["move15"]["both"] == -0.5
+
+
+def test_openings_panel_averages_each_colour_and_opening_separately():
+    games = [game("w", "win"), game("w2", "win"),  # w2 has no eval
+             game("b", "win", color=chess.BLACK, plies=7, opening="Sicilian Defense")]
+    evals = {"w": GameEval(move15_eval=80), "b": GameEval(move15_eval=1000)}
+    d = openings_detail(games, evals)
+    assert d["move15"] == {"both": 0.8, "white": 0.8, "black": None}
+    assert d["white_openings"][0]["move15"] == 0.8
+    assert d["black_openings"][0]["move15"] is None
 
 
 def test_openings_panel_explains_when_no_game_reached_move_15():
@@ -248,7 +272,12 @@ def test_time_management_recognizes_daily_games_by_time_control():
     assert score_time_management([g])["stats"]["games_analyzed"] == 0
 
 
-@pytest.mark.parametrize("games", [[_daily_game(lost_on_time=True)], [game("a", "win", base=0)], []])
+@pytest.mark.parametrize("games", [
+    [_daily_game(lost_on_time=True)],
+    [game("a", "win", base=0)],
+    [game("a", "win", moves=_clocked_moves([None, None]))],  # PGN without %clk
+    [],
+])
 def test_time_management_is_neutral_without_live_games(games):
     s = score_time_management(games)
     assert s["score"] == 50.0 and s["confidence"] == "low"
@@ -276,7 +305,7 @@ def test_tips_skip_time_management_without_live_games():
     assert len(tips) >= 3
 
 
-def test_time_tips_do_not_give_premove_advice_for_daily_games():
+def test_time_tips_do_not_mention_daily_games():
     games = [game("a", "loss", lost_on_time=True, moves=_clocked_moves([100, 3]))]
     out = analyze(games)
     tips = enrich_tips(out["tips"], out["skills"], out["overall"], build_details(games, {}))

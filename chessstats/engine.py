@@ -535,7 +535,10 @@ class EngineAnalyzer:
         side = "w" if g.user_color == chess.WHITE else "b"
         # Bump the schema tag (v4) whenever GameEval's fields change so stale
         # cache entries are recomputed rather than loaded with missing fields.
-        h = hashlib.sha1(f"{raw}|{side}|d{self.depth}|v4".encode()).hexdigest()[:20]
+        # Daily games have their own tag because older v4 entries blamed their
+        # mistakes on the clock; live games keep their valid v4 results.
+        tag = "v4-daily" if g.is_daily else "v4"
+        h = hashlib.sha1(f"{raw}|{side}|d{self.depth}|{tag}".encode()).hexdigest()[:20]
         return h
 
     def _cache_path(self, g: ParsedGame) -> Path:
@@ -657,7 +660,8 @@ class EngineAnalyzer:
                         mate_b: Optional[int], mate_a: Optional[int], mover_white: bool) -> None:
         """Diagnose one user mistake and store its cause and position."""
         sign = 1 if mover_white else -1
-        clock = g.moves[i].clock if i < len(g.moves) else None
+        # A daily game's clock runs for days, so it never means time pressure.
+        clock = g.moves[i].clock if i < len(g.moves) and not g.is_daily else None
         findings = motifs.diagnose_move(
             board, mv, best_line, reply_line, loss=loss,
             before_mover=before * sign, after_mover=after * sign,
@@ -859,7 +863,8 @@ class EngineAnalyzer:
                 before_board, played, pvs[i], pvs[i + 1], loss=loss,
                 before_mover=before_mover, after_mover=after_mover,
                 mate_before=mate_before, mate_after=mate_after,
-                clock=g.moves[i].clock if is_user and i < len(g.moves) else None,
+                clock=(g.moves[i].clock if is_user and i < len(g.moves)
+                       and not g.is_daily else None),
                 base=g.base or None, you=is_user)
             reply_san = None
             if pvs[i + 1] and pvs[i + 1][0] in board.legal_moves:

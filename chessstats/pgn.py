@@ -86,11 +86,16 @@ class ParsedGame:
         return [m for m in self.moves if m.color == self.user_color]
 
     @property
+    def is_daily(self) -> bool:
+        """A daily (correspondence) game: days per move, so its clock says
+        nothing about time management or time pressure."""
+        return self.time_class == "daily" or "/" in self.time_control
+
+    @property
     def has_live_clock(self) -> bool:
-        """Played on a live clock. Daily (correspondence) games allow days per
-        move, so their clocks say nothing about time management."""
-        daily = self.time_class == "daily" or "/" in self.time_control
-        return bool(self.base and self.moves) and not daily
+        """A live game whose PGN recorded the clock after each move."""
+        return bool(self.base) and not self.is_daily and any(
+            m.clock is not None for m in self.moves)
 
     @property
     def reached_move15(self) -> bool:
@@ -154,8 +159,8 @@ def parse_game(game: dict, username: str) -> Optional[ParsedGame]:
         url=game.get("url", ""),
         uuid=game.get("uuid", "") or game.get("url", ""),
         end_time=game.get("end_time", 0),
-        time_class=game.get("time_class", ""),
-        time_control=game.get("time_control", ""),
+        time_class=game.get("time_class") or "",
+        time_control=game.get("time_control") or "",
         base=base,
         increment=inc,
         rated=game.get("rated", True),

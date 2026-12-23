@@ -33,7 +33,14 @@ services:
         value: "8"
       - key: REVIEW_DEPTH
         value: "10"
+      # Visitors can't ask for deeper searches than the reviews above.
+      - key: MAX_DEPTH
+        value: "10"
       - key: WARM_THRESHOLD
         value: "10"
+      # One bulk engine job at a time (Deep reports and pre-warming together),
+      # with a short queue of warm runs behind it.
       - key: DEEP_JOB_WORKERS
         value: "1"
+      - key: WARM_QUEUE_MAX
+        value: "2"

@@ -22,10 +22,11 @@ import json
 import os
 import shutil
 import threading
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import chess
 
@@ -52,16 +53,50 @@ _CPUS = _env_int("ENGINE_THREADS", os.cpu_count() or 2)
 _SHARED_HASH_MB = _env_int("ENGINE_HASH_MB", 256)
 _BULK_HASH_MB = _env_int("ENGINE_BULK_HASH_MB", 64)
 
+
+class _FairLock:
+    """A lock handed to waiters in arrival order. With a plain Lock, a review
+    that releases the engine and takes it again for its next position would
+    usually win the race and starve everyone else."""
+
+    def __init__(self):
+        self._mutex = threading.Lock()
+        self._held = False
+        self._queue: deque = deque()
+
+    @property
+    def waiting(self) -> int:
+        return len(self._queue)
+
+    def __enter__(self):
+        with self._mutex:
+            if not self._held:
+                self._held = True
+                return
+            turn = threading.Event()
+            self._queue.append(turn)
+        turn.wait()
+
+    def __exit__(self, *exc):
+        with self._mutex:
+            if self._queue:
+                self._queue.popleft().set()     # still held, by the next waiter
+            else:
+                self._held = False
+
+
 # One long-lived engine process serves review/grade requests, guarded by a
 # lock (SimpleEngine is not safe for concurrent use). Respawned if it dies,
 # and closed at interpreter exit so shutdown doesn't hang on its I/O thread.
-_SHARED_LOCK = threading.Lock()
+_SHARED_LOCK = _FairLock()
 _SHARED_ENGINE = None
+_SHARED_CLOSED = False      # set at exit, so nothing respawns the engine
 
 
 def _close_shared_engine() -> None:
-    global _SHARED_ENGINE
+    global _SHARED_ENGINE, _SHARED_CLOSED
     with _SHARED_LOCK:
+        _SHARED_CLOSED = True
         if _SHARED_ENGINE is not None:
             try:
                 _SHARED_ENGINE.close()
@@ -514,6 +549,8 @@ class EngineAnalyzer:
         anything goes wrong with the process."""
         global _SHARED_ENGINE
         with _SHARED_LOCK:
+            if _SHARED_CLOSED:
+                raise self._chess_engine.EngineTerminatedError("shutting down")
             if _SHARED_ENGINE is None:
                 _SHARED_ENGINE = self._open(threads=_CPUS, hash_mb=_SHARED_HASH_MB)
             try:
@@ -681,8 +718,12 @@ class EngineAnalyzer:
             "ask": primary["ask"] if primary else None,
         })
 
-    def analyze(self, games: List[ParsedGame]) -> Dict[str, GameEval]:
-        """Return {uuid: GameEval} for up to `max_games` games, using the cache."""
+    def analyze(self, games: List[ParsedGame],
+                should_stop: Callable[[], bool] = lambda: False) -> Dict[str, GameEval]:
+        """Return {uuid: GameEval} for up to `max_games` games, using the cache.
+        `should_stop` is checked before each uncached game after the first;
+        once it's true, the games already in progress finish and the rest are
+        left out."""
         results: Dict[str, GameEval] = {}
         todo: List[ParsedGame] = []
         for g in games[: self.max_games]:
@@ -706,7 +747,9 @@ class EngineAnalyzer:
             def worker():
                 engine = self._open(threads=1, hash_mb=_BULK_HASH_MB)
                 try:
-                    while True:
+                    first = True
+                    while first or not should_stop():
+                        first = False
                         with queue_lock:
                             g = next(queue, None)
                         if g is None:
@@ -762,28 +805,30 @@ class EngineAnalyzer:
         white_mate: List[Optional[int]] = []   # signed mate distance, White POV
         best_move: List[Optional[chess.Move]] = []
         pvs: List[List[chess.Move]] = []
-        with self._shared_engine() as engine:
-            board = chess.Board()
-            for i in range(n + 1):
-                if board.is_game_over():
-                    oc = board.outcome()
-                    white_eval.append(
-                        (CLAMP if oc.winner == chess.WHITE else -CLAMP)
-                        if (oc and oc.winner is not None) else 0)
-                    white_mate.append(None)
-                    best_move.append(None)
-                    pvs.append([])
-                else:
+        # The engine is taken per position, not per game, so a move being graded
+        # waits for one search instead of a whole review.
+        board = chess.Board()
+        for i in range(n + 1):
+            if board.is_game_over():
+                oc = board.outcome()
+                white_eval.append(
+                    (CLAMP if oc.winner == chess.WHITE else -CLAMP)
+                    if (oc and oc.winner is not None) else 0)
+                white_mate.append(None)
+                best_move.append(None)
+                pvs.append([])
+            else:
+                with self._shared_engine() as engine:
                     info = engine.analyse(board, self._chess_engine.Limit(depth=depth))
-                    white_score = info["score"].white()
-                    sc = white_score.score(mate_score=CLAMP)
-                    white_eval.append(int(sc) if sc is not None else 0)
-                    white_mate.append(white_score.mate())
-                    pv = list(info.get("pv", []))
-                    best_move.append(pv[0] if pv else None)
-                    pvs.append(pv[:6])
-                if i < n:
-                    board.push(moves[i])
+                white_score = info["score"].white()
+                sc = white_score.score(mate_score=CLAMP)
+                white_eval.append(int(sc) if sc is not None else 0)
+                white_mate.append(white_score.mate())
+                pv = list(info.get("pv", []))
+                best_move.append(pv[0] if pv else None)
+                pvs.append(pv[:6])
+            if i < n:
+                board.push(moves[i])
 
         out_moves = []
         counts = {c: 0 for c in

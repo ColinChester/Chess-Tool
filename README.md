@@ -135,7 +135,10 @@ even if “Deep” is unchecked. A status badge shows progress
 (`⚙ Analyzing… 12/40 ready` → `✅ ready`). By the time you tick **Deep** or open
 a **Review**, the work is usually already cached, so it returns instantly. The
 warmer is a daemon thread, de-duplicated per user, and writes to the same
-per-game cache as the deep pass.
+per-game cache as the deep pass. It shares one limit with Deep reports
+(`DEEP_JOB_WORKERS`) and makes way for them: a run stops after its current game
+when a Deep report is waiting, and is skipped if too many runs are queued. The
+badge is hidden when nothing is being analysed.
 
 ### Hybrid design — statistical now, engine optional
 
@@ -221,8 +224,9 @@ button above). Render asks for `CHESSCOM_CONTACT` once, builds the Docker
 image, and redeploys on every push to `main`.
 
 The free instance is small, so the Blueprint lowers the engine settings below
-(one Stockfish thread, small hash tables, depth 8 for reports and 10 for
-reviews, 10 games pre-warmed). It also sleeps after 15 minutes without
+(one Stockfish thread, small hash tables, depth 8 for reports and at most 10
+for reviews and grading, 10 games pre-warmed, one bulk engine job at a time).
+It also sleeps after 15 minutes without
 visitors, so the first visit after a quiet spell waits about a minute, and it
 has no lasting disk: the engine cache and player profiles start fresh after
 every restart.
@@ -234,11 +238,13 @@ every restart.
 | `CHESSCOM_CONTACT` | *(unset)* | Email or URL put in the User-Agent sent to chess.com, which asks API users to identify themselves. **Set this before hosting publicly.** |
 | `REPORT_CACHE_MAX` | `100` | Most finished reports kept in memory (least recently used dropped first; 10 min TTL). |
 | `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
-| `DEEP_JOB_WORKERS` | `1` | Deep (Stockfish) report jobs that may run at once; extra jobs queue. |
+| `DEEP_JOB_WORKERS` | `1` | Bulk Stockfish jobs that may run at once, counting Deep reports and background pre-warming together. Extra Deep jobs queue, ahead of any pre-warming. |
+| `WARM_QUEUE_MAX` | `4` | Pre-warming runs that may wait for a free slot; more are skipped. `0` pre-warms only when a slot is free. |
 | `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history, mistake deck). `off` disables profiles: nothing is stored. |
 | `ENGINE_THREADS` | number of CPUs | Threads for the review/grading engine; bulk analysis runs one fewer single-threaded process. Lower it on a small host. |
 | `ENGINE_HASH_MB` / `ENGINE_BULK_HASH_MB` | `256` / `64` | Stockfish hash table size (MB) for the review/grading engine and for each bulk process. |
 | `ENGINE_DEPTH` / `REVIEW_DEPTH` | `12` / `14` | Search depth for report analysis and for move-by-move reviews and grading. |
+| `MAX_DEPTH` | `20` | Deepest search a request may ask for with `depth=` (8 to 20); higher values are lowered to it, and it also caps `REVIEW_DEPTH`. Lower it on a public host. |
 | `WARM_THRESHOLD` | `40` | Recent games analysed in the background (and in a Deep report). |
 | `RATE_LIMIT_REPORT` | `10` | Reports (`/api/report`) each visitor may request per minute. Reports call chess.com and start background engine work. |
 | `RATE_LIMIT_ENGINE` | `30` | Stockfish calls (review, drill grading, Board moves, trainer answers) per visitor per minute. |
@@ -256,6 +262,10 @@ memory, so they reset when the app restarts.
 
 ## API
 
+Where an endpoint takes `depth` (8 to 20), it is lowered to the server's
+`MAX_DEPTH` and the response's `depth` says what was used. Left out, it is
+`REVIEW_DEPTH` (for `/api/board/move`, at most 12).
+
 - `GET /api/report?username=NAME&limit=60&time_class=blitz,rapid&engine=false`
   → `overall_skill`, `skills[]`, `overall`, `details`, `games[]`, `tips[]`, `player`,
   and `focus_habit` (`{key, label, kind, if_then, baseline_per_game,
@@ -263,7 +273,10 @@ memory, so they reset when the app restarts.
   engine data).
   Also kicks off background engine pre-warming for the user.
 - `GET /api/engine-status?username=NAME`
-  → `{available, total, cached, warming}` — how many recent games are engine-cached.
+  → `{available, state, total, cached, warming}` — how many recent games are
+  engine-cached. `state` is `running`, `queued`, `ready` (all cached), `idle`
+  (no run is coming) or `unavailable` (no Stockfish); `available` is true only
+  when there is progress to show (`running` or `ready`).
 - `GET /api/review?username=NAME&uuid=GAME_UUID&depth=14`
   → move-by-move review: classified moves, engine best move + line, evals, explanations.
 - `GET /api/practice`
@@ -297,6 +310,7 @@ chessstats/
   engine.py             Stockfish: per-game eval, caching, and game review
   motifs.py             names why a costly move went wrong (hung piece, fork allowed, ...)
   ideas.py              names why a move works (tactics, threats, the line that follows)
+  bulk.py               one limited queue for Deep reports and background pre-warming
   practice.py           curated fundamentals guide + drill positions
   positions.py          checks a position is playable before it reaches the engine
   ratelimit.py          per-visitor request budgets for public hosting

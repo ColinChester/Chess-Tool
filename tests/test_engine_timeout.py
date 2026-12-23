@@ -213,7 +213,16 @@ def test_engine_that_hangs_while_starting_leaves_no_process(uci, analyzer, monke
 
 def test_engine_that_ignores_quit_is_killed(uci, analyzer, monkeypatch):
     uci.hang(1, on="quit")
-    monkeypatch.setattr(engine, "START_TIMEOUT", SHORT)
+    start = analyzer._open
+
+    def open_then_hurry(*args, **kwargs):
+        # START_TIMEOUT covers both starting and quitting. Shorten it only once
+        # the engine has started, which can take a while on a busy machine.
+        started = start(*args, **kwargs)
+        started.timeout = SHORT
+        return started
+
+    monkeypatch.setattr(analyzer, "_open", open_then_hurry)
     assert len(within(lambda: analyzer.analyze(games(1)))) == 1
     uci.assert_gone(uci.pids)
 

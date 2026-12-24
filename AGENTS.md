@@ -36,6 +36,8 @@ Python 3.11 is the version used by CI and the Docker image.
   `engine.py` runs Stockfish, `progress.py` holds the rules for habits
   and trainer cards, `profile.py` stores them
 - `static/`: the frontend, mostly `app.js`
+- `docs/SECURITY.md`: what to protect and which risks are accepted. Read it before
+  changing input handling, limits, caching, stored progress or hosting
 - `tests/`: pytest suite; shared fixtures are in `conftest.py`
 
 ## Conventions

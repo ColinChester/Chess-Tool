@@ -227,6 +227,13 @@ skips without it, and `tests/browser/` skips locally if Chromium is not
 installed. GitHub Actions installs Chromium and runs the full suite on every
 push to `main` and every PR (`.github/workflows/tests.yml`).
 
+The suite keeps Stockfish off. To check the real app with Stockfish and a browser,
+on made-up games, run `tools/verify_app.py` the same way (about 25 seconds):
+
+```bash
+uv run --no-project --python 3.11 --with-requirements requirements-dev.txt python tools/verify_app.py
+```
+
 ## Deploy (Docker)
 
 The included `Dockerfile` bundles **Stockfish**, so the engine features work out
@@ -464,6 +471,7 @@ chessstats/
   progress.py           rules for the weekly focus habit and the own-mistake trainer
                         cards (spaced repetition), on plain data
   profile.py            player profile (SQLite): stores mistake history, habits and cards
+tools/verify_app.py     end-to-end check of the real app, on made-up games
 static/                 dashboard (HTML/CSS/JS, Chart.js) — Analysis / Practice / Board tabs
 .cache/engine/          per-game engine results (auto-created)
 .cache/profiles.sqlite3 player profiles (auto-created; PROFILE_DB)

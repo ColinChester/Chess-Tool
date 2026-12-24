@@ -352,8 +352,10 @@ answer is the card's stored engine move, it counts as correct without Stockfish.
   current focus habit first.
 - `POST /api/trainer/answer` with JSON `{username, card_id, uci}`
   → `{correct, played_san, best_san, best_uci, what, graded_by, level, retired,
-  next_due_days}` plus `cls`, `comment` and `coach` when Stockfish graded it;
-  reschedules the card. 404 for an unknown card, 422 for an illegal move.
+  next_due_days}` plus `cls`, `comment` and `coach` when Stockfish graded it
+  (`graded_by` is `engine`); reschedules the card. The card's own `best_uci` always
+  counts as correct. If the deeper grading search disagrees with it, `graded_by` is
+  `answer` and those three fields are left out. 404 for an unknown card, 422 for an illegal move.
 - `GET /api/board/validate?fen=FEN`
   → legality/game-over check for a sandbox position.
 - `GET /api/board/move?fen=FEN&move=e2e4&depth=12`

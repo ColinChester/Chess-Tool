@@ -3,11 +3,14 @@ the /api/trainer endpoints. Engine-free: answers are checked against the
 stored engine move (conftest forces Stockfish off)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
 import app as app_module
 from chessstats import profile
+from chessstats.engine import EngineAnalyzer
 from tests.test_profile import T0, _games
 
 DAY = 86400.0
@@ -134,6 +137,18 @@ def test_trainer_answer_endpoint(client):
     assert d["correct"] is True and d["level"] == 1 and d["retired"] is False
     assert d["next_due_days"] == pytest.approx(1, abs=1e-3)
     assert profile.due_cards("alice") == []
+
+
+def test_trainer_accepts_the_cards_own_move_when_stockfish_disagrees(client, monkeypatch):
+    graded = {"cls": "Mistake", "comment": "c", "coach": {"text": "t"}}
+    monkeypatch.setattr(EngineAnalyzer, "create", classmethod(
+        lambda cls, *a, **k: SimpleNamespace(grade_move=lambda *a, **k: graded)))
+    profile.add_cards("alice", [_mistake()])
+    cid = profile.card_id(FEN, "d2d3")
+    d = client.post("/api/trainer/answer",
+                    json={"username": "alice", "card_id": cid, "uci": "f3g5"}).json()
+    assert (d["correct"], d["graded_by"], d["level"]) == (True, "answer", 1)
+    assert "cls" not in d and "coach" not in d
 
 
 def test_trainer_answer_validation(client):

@@ -24,6 +24,7 @@ def profile_db(monkeypatch, tmp_path):
     """Keep the player-profile store out of the repo: each test gets its own."""
     path = tmp_path / "profiles.sqlite3"
     monkeypatch.setenv("PROFILE_DB", str(path))
+    monkeypatch.delenv("PROGRESS_STORE", raising=False)
     return path
 
 

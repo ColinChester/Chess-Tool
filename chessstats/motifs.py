@@ -34,6 +34,8 @@ MISTAKE_CP = 100
 
 # Display metadata per cause, in priority order: when a move has several
 # causes, the first in this list is the one we lead with.
+# These keys are saved in players' browsers and SQLite files, so don't rename or
+# remove one: /api/progress/focus refuses keys it doesn't know.
 CAUSES: Dict[str, Dict[str, str]] = {
     "walked_into_mate": {
         "label": "Walked into mate", "kind": "process",

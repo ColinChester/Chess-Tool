@@ -12,17 +12,19 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Annotated, Dict, List, Literal, Optional, Type, TypeVar
 
 import chess
 import chess.engine
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from starlette.requests import ClientDisconnect
 
 from chessstats import __version__
 from chessstats import profile as player_profile
+from chessstats import progress
 from chessstats import ratelimit
 from chessstats.analysis import analyze
 from chessstats.bulk import BulkQueue, DeepQueueFull, VisitorQueueFull
@@ -30,6 +32,7 @@ from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
 from chessstats.details import build_details, enrich_tips
 from chessstats.engine import TIMEOUT_MESSAGE, EngineAnalyzer
+from chessstats.motifs import CAUSES
 from chessstats.pgn import ParsedGame, parse_game
 from chessstats.positions import position_error as _fen_error
 from chessstats.practice import DRILLS, GUIDE
@@ -186,7 +189,9 @@ def _asset_version(name: str) -> str:
 
 @app.get("/")
 def index():
-    """index.html with each local CSS/JS URL stamped with its content hash.
+    """index.html with each local CSS/JS URL stamped with its content hash, and
+    <meta name="progress-store"> saying who keeps players' progress ("server"
+    or "browser"), so the page knows before any report has run.
 
     Browsers (Firefox especially) cache static files heuristically, so a
     hand-bumped ?v= is easy to forget and leaves new JS running against an old
@@ -194,6 +199,8 @@ def index():
     and no-cache on the page makes the browser check for a new one each visit."""
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     html = _ASSET_RE.sub(lambda m: f'{m.group(1)}?v={_asset_version(m.group(2))}"', html)
+    store = f'<meta name="progress-store" content="{player_profile.progress_store()}" />'
+    html = html.replace("</head>", f"  {store}\n</head>", 1)
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
@@ -296,6 +303,8 @@ def _build_report(ctx: dict, evals: dict, now: float) -> dict:
                                  result["overall"], result["details"])
     result["games"] = _games_list(parsed)
     result["focus_habit"] = _update_profile(username, parsed, evals)
+    if player_profile.progress_store() == "browser":
+        result["progress_facts"] = _progress_facts(username, parsed, evals)
     result["player"] = {
         "username": profile.get("username", username),
         "name": profile.get("name"),
@@ -331,6 +340,20 @@ def _update_profile(username: str, parsed: List[ParsedGame], evals: dict) -> Opt
         return player_profile.focus_habit(username)
     except Exception:
         log.exception("Could not update the player profile for %s", username)
+        return None
+
+
+def _progress_facts(username: str, parsed: List[ParsedGame], evals: dict) -> Optional[dict]:
+    """What the page saves from this report when the browser keeps progress.
+    This goes into the shared report cache, so it must only hold facts about
+    public games, never anything a visitor sent. None without engine data; a
+    problem is logged and never breaks the report."""
+    if not evals:
+        return None
+    try:
+        return progress.report_facts(parsed, evals)
+    except Exception:
+        log.exception("Could not collect progress facts for %s", username)
         return None
 
 
@@ -553,6 +576,7 @@ def practice_grade(
 # Grades that count as solving a trainer card when Stockfish judges the move.
 GOOD_CLASSES = ("Brilliant", "Best", "Excellent", "Good", "Book")
 USERNAME_RE = r"^@?[A-Za-z0-9_-]{1,50}$"
+UCI_RE = r"^[a-h][1-8][a-h][1-8][qrbn]?$"
 
 
 def _profile_user(username: str) -> str:
@@ -579,25 +603,27 @@ def trainer_due(
 class TrainerAnswer(BaseModel):
     username: str = Field(..., min_length=1, max_length=51, pattern=USERNAME_RE)
     card_id: str = Field(..., pattern=r"^[0-9a-f]{40}$")
-    uci: str = Field(..., pattern=r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+    uci: str = Field(..., pattern=UCI_RE)
 
 
-@app.post("/api/trainer/answer")
-def trainer_answer(body: TrainerAnswer):
-    """Grade a move for one trainer card and reschedule it. With Stockfish the
-    move counts if it's graded Good or better; without, it must be the engine
-    move stored with the card."""
-    if not player_profile.enabled():
-        raise HTTPException(status_code=503, detail="Player profiles are turned off on this server.")
-    uname = _profile_user(body.username)
-    card = player_profile.get_card(uname, body.card_id)
-    if card is None:
-        raise HTTPException(status_code=404, detail="No such card for this player.")
+def _read_move(uci: str) -> chess.Move:
+    """A move that matches UCI_RE, or a null move (never legal) for one such as
+    "a1a1", which python-chess refuses to read."""
+    try:
+        return chess.Move.from_uci(uci)
+    except ValueError:
+        return chess.Move.null()
 
+
+def _grade_card(card: dict, uci: str) -> dict:
+    """Grade a move for a mistake card (`fen`, `best_uci`, `best_san`, `what`):
+    the part of the reply that doesn't depend on its schedule. With Stockfish
+    the move counts if it's graded Good or better; without, it must be the
+    card's engine move. Raises 422 for an illegal move and 503 on a timeout."""
     board = chess.Board(card["fen"])
-    mv = chess.Move.from_uci(body.uci)
-    if mv not in board.legal_moves and len(body.uci) == 4:
-        promo = chess.Move.from_uci(body.uci + "q")
+    mv = _read_move(uci)
+    if mv not in board.legal_moves and len(uci) == 4:
+        promo = _read_move(uci + "q")
         if promo in board.legal_moves:
             mv = promo
     if mv not in board.legal_moves:
@@ -617,13 +643,158 @@ def trainer_answer(body: TrainerAnswer):
                    graded_by="engine")
     else:
         correct = mv.uci() == card["best_uci"]
+    out["correct"] = correct
+    return out
 
+
+@app.post("/api/trainer/answer")
+def trainer_answer(body: TrainerAnswer):
+    """Grade a move for one trainer card and reschedule it. With Stockfish the
+    move counts if it's graded Good or better; without, it must be the engine
+    move stored with the card."""
+    if not player_profile.enabled():
+        raise HTTPException(status_code=503, detail="Player profiles are turned off on this server.")
+    uname = _profile_user(body.username)
+    card = player_profile.get_card(uname, body.card_id)
+    if card is None:
+        raise HTTPException(status_code=404, detail="No such card for this player.")
+
+    out = _grade_card(card, body.uci)
     now = time.time()
-    updated = player_profile.answer_card(uname, body.card_id, correct, now=now)
+    updated = player_profile.answer_card(uname, body.card_id, out["correct"], now=now)
     due = updated["due_at"] if updated else None
-    out.update(correct=correct, level=updated["level"] if updated else None,
+    out.update(level=updated["level"] if updated else None,
                retired=due is None,
                next_due_days=None if due is None else round((due - now) / 86400, 3))
+    return out
+
+
+# --------------------------------------------------------------------------
+# Progress kept in the visitor's browser (PROGRESS_STORE=browser)
+# --------------------------------------------------------------------------
+# These routes apply the rules in chessstats/progress.py to what the page sends
+# and return the result. They store and log nothing.
+
+PROGRESS_BODY_MAX = 512 * 1024      # bytes
+PROGRESS_MAX_GAMES = 1000
+PROGRESS_MAX_HABITS = 500
+
+UnixTime = Annotated[float, Field(ge=0, le=1e11, allow_inf_nan=False)]
+Body = TypeVar("Body", bound=BaseModel)
+
+
+async def _limited_body(request: Request) -> bytes:
+    """The request body, refused as soon as it passes PROGRESS_BODY_MAX. It is
+    counted as it arrives, because Content-Length can be missing or wrong."""
+    if player_profile.progress_store() != "browser":
+        raise HTTPException(status_code=503, detail="This server keeps progress itself.")
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > PROGRESS_BODY_MAX:
+                raise HTTPException(status_code=413, detail="That request is too large.")
+            body += chunk
+    except ClientDisconnect:
+        raise HTTPException(status_code=400, detail="The request was cut short.")
+    return bytes(body)
+
+
+def _parse_body(model: Type[Body], raw: bytes) -> Body:
+    """`raw` as a `model`, or a 422 that names the first bad field. The usual
+    reply lists every error with its input, which can be far bigger than the
+    request."""
+    try:
+        return model.model_validate_json(raw)
+    except ValidationError as e:
+        first = e.errors(include_url=False, include_input=False, include_context=False)[0]
+        # Names from our own models and list positions, not keys the page sent.
+        where = ".".join(str(p) for p in first["loc"][:3])
+        raise HTTPException(status_code=422,
+                            detail=f"Bad progress data{f' in {where}' if where else ''}.")
+
+
+class _Record(BaseModel):
+    # Strict: "5" isn't a number. Extra fields, such as updated_at, are ignored,
+    # so the page can send its records as they are.
+    model_config = ConfigDict(strict=True)
+
+
+class ProgressGame(_Record):
+    uuid: str = Field(..., min_length=1, max_length=100)
+    end_time: int = Field(..., ge=0, le=10 ** 11)
+    causes: Dict[Literal[tuple(CAUSES)], Annotated[int, Field(ge=0, le=1000)]] = Field(
+        ..., max_length=len(CAUSES))
+
+
+class ProgressHabit(_Record):
+    habit_key: Literal[tuple(CAUSES)]
+    started_at: UnixTime
+    baseline_per_game: float = Field(..., ge=0, le=1000, allow_inf_nan=False)
+    status: Literal["active", "graduated"]
+    graduated_at: Optional[UnixTime] = None
+
+    @model_validator(mode="after")
+    def _graduated_has_a_time(self):
+        if (self.status == "graduated") != (self.graduated_at is not None):
+            raise ValueError("graduated_at goes with status graduated")
+        return self
+
+
+class ProgressFocus(_Record):
+    games: List[ProgressGame] = Field(..., max_length=PROGRESS_MAX_GAMES)
+    habits: List[ProgressHabit] = Field(default=[], max_length=PROGRESS_MAX_HABITS)
+
+
+@app.post("/api/progress/focus")
+def progress_focus(raw: bytes = Depends(_limited_body)):
+    """The focus habit for a visitor's saved games and habits, and the habit
+    records to save because they changed."""
+    body = _parse_body(ProgressFocus, raw)
+    games = {g.uuid: g.model_dump() for g in body.games}
+    # Browsers have no row number, so the start time says which habit is newest.
+    habits = sorted((h.model_dump() for h in body.habits),
+                    key=lambda h: (h["started_at"], h["habit_key"]))
+    view, changed = progress.focus(list(games.values()), habits, time.time(),
+                                   partial=len(games) >= PROGRESS_MAX_GAMES)
+    return {"focus_habit": view, "changed_habits": changed}
+
+
+class ProgressCard(_Record):
+    card_id: str = Field(..., pattern=r"^[0-9a-f]{40}$")
+    fen: str = Field(..., min_length=10, max_length=100)
+    best_uci: str = Field(..., pattern=UCI_RE)
+    what: Optional[str] = Field(None, max_length=2000)
+    level: int = Field(..., ge=0, le=len(progress.SCHEDULE_DAYS))
+
+
+class ProgressAnswer(_Record):
+    card: ProgressCard
+    uci: str = Field(..., pattern=UCI_RE)
+
+
+@app.post("/api/progress/answer")
+def progress_answer(raw: bytes = Depends(_limited_body)):
+    """Grade a move for one mistake card the page sent, and say when the card
+    comes back. The reply is /api/trainer/answer's plus `delay_seconds`."""
+    body = _parse_body(ProgressAnswer, raw)
+    card = body.card.model_dump()
+    try:
+        board = chess.Board(card["fen"])
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Could not read that position.")
+    reason = _fen_error(board)
+    if reason:
+        raise HTTPException(status_code=422, detail=reason)
+    if board.is_game_over():
+        raise HTTPException(status_code=409, detail="The game is already over.")
+    best = _read_move(card["best_uci"])
+    if best not in board.legal_moves:
+        raise HTTPException(status_code=422, detail="That card's best move isn't legal.")
+
+    out = _grade_card({**card, "best_san": board.san(best)}, body.uci)
+    level, delay = progress.next_schedule(card["level"], out["correct"], 0)
+    out.update(level=level, retired=delay is None, delay_seconds=delay,
+               next_due_days=None if delay is None else round(delay / 86400, 3))
     return out
 
 

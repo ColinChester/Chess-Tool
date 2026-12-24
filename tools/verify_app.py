@@ -132,6 +132,7 @@ class App:
                     return
             except requests.RequestException:
                 time.sleep(0.1)
+        self.stop()
         raise SystemExit(f"The server didn't start:\n{self.log.read_text()[-3000:]}")
 
     def stop(self) -> None:
@@ -192,8 +193,8 @@ def run(browser, mode: str, folder: Path, shots: Path) -> int:
     from tests.browser.conftest import site_context
 
     ok, app = Checks(mode), App(folder, mode)
-    app.start()
     try:
+        app.start()
         with site_context(browser, app.url) as context:
             page = context.new_page()
             page.set_default_timeout(15000)
@@ -256,7 +257,10 @@ def run(browser, mode: str, folder: Path, shots: Path) -> int:
             page = context.new_page()
             page.goto(app.url)
             page.click("#tabPractice")
-            page.wait_for_timeout(500)
+            # Wait for the "no cards" message, which replaces "loading" once the deck is read.
+            empty = page.evaluate("Object.assign(document.createElement('div'), "
+                                  "{innerHTML: DECK_EMPTY}).textContent")
+            expect(page.locator("#deckEmpty")).to_have_text(empty)
             ok("another visitor's browser starts empty", not page.locator("#deckBody").is_visible())
 
         replies = _own_moves(app, mode, cards)

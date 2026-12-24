@@ -18,7 +18,7 @@ v() { uv run --no-project --python 3.11 --with-requirements requirements-dev.txt
 v --shots /tmp/chess-verify
 ```
 
-It needs Stockfish and Playwright's Chromium (setup is in `AGENTS.md`). It tests both
+It needs Stockfish (`brew install stockfish`) and Playwright's Chromium (see `AGENTS.md`). It tests both
 progress modes with the live site's engine settings in about 25 seconds, prints PASS or
 FAIL for each check, and exits 1 on any failure. `--mode browser` tests only what the
 live site uses.

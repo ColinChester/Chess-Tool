@@ -652,13 +652,52 @@ def _grade_card(card: dict, uci: str) -> dict:
     return out
 
 
+Body = TypeVar("Body", bound=BaseModel)
+
+
+async def _read_body(request: Request, limit: int) -> bytes:
+    """The request body, refused as soon as it passes `limit` bytes. It is
+    counted as it arrives, because Content-Length can be missing or wrong."""
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > limit:
+                raise HTTPException(status_code=413, detail="That request is too large.")
+            body += chunk
+    except ClientDisconnect:
+        raise HTTPException(status_code=400, detail="The request was cut short.")
+    return bytes(body)
+
+
+def _parse_body(model: Type[Body], raw: bytes) -> Body:
+    """`raw` as a `model`, or a 422 that names the first bad field. The usual
+    reply lists every error with its input, which can be far bigger than the
+    request."""
+    try:
+        return model.model_validate_json(raw)
+    except ValidationError as e:
+        first = e.errors(include_url=False, include_input=False, include_context=False)[0]
+        # Names from our own models and list positions, not keys the page sent.
+        where = ".".join(str(p) for p in first["loc"][:3])
+        raise HTTPException(status_code=422,
+                            detail=f"Bad progress data{f' in {where}' if where else ''}.")
+
+
+TRAINER_BODY_MAX = 4 * 1024         # bytes
+
+
+async def _trainer_body(request: Request) -> bytes:
+    if not player_profile.enabled():
+        raise HTTPException(status_code=503, detail="Player profiles are turned off on this server.")
+    return await _read_body(request, TRAINER_BODY_MAX)
+
+
 @app.post("/api/trainer/answer")
-def trainer_answer(body: TrainerAnswer):
+def trainer_answer(raw: bytes = Depends(_trainer_body)):
     """Grade a move for one trainer card and reschedule it. The engine move
     stored with the card always counts. With Stockfish so does any move graded
     Good or better."""
-    if not player_profile.enabled():
-        raise HTTPException(status_code=503, detail="Player profiles are turned off on this server.")
+    body = _parse_body(TrainerAnswer, raw)
     uname = _profile_user(body.username)
     card = player_profile.get_card(uname, body.card_id)
     if card is None:
@@ -685,37 +724,12 @@ PROGRESS_MAX_GAMES = 1000
 PROGRESS_MAX_HABITS = 500
 
 UnixTime = Annotated[float, Field(ge=0, le=1e11, allow_inf_nan=False)]
-Body = TypeVar("Body", bound=BaseModel)
 
 
 async def _limited_body(request: Request) -> bytes:
-    """The request body, refused as soon as it passes PROGRESS_BODY_MAX. It is
-    counted as it arrives, because Content-Length can be missing or wrong."""
     if player_profile.progress_store() != "browser":
         raise HTTPException(status_code=503, detail="This server keeps progress itself.")
-    body = bytearray()
-    try:
-        async for chunk in request.stream():
-            if len(body) + len(chunk) > PROGRESS_BODY_MAX:
-                raise HTTPException(status_code=413, detail="That request is too large.")
-            body += chunk
-    except ClientDisconnect:
-        raise HTTPException(status_code=400, detail="The request was cut short.")
-    return bytes(body)
-
-
-def _parse_body(model: Type[Body], raw: bytes) -> Body:
-    """`raw` as a `model`, or a 422 that names the first bad field. The usual
-    reply lists every error with its input, which can be far bigger than the
-    request."""
-    try:
-        return model.model_validate_json(raw)
-    except ValidationError as e:
-        first = e.errors(include_url=False, include_input=False, include_context=False)[0]
-        # Names from our own models and list positions, not keys the page sent.
-        where = ".".join(str(p) for p in first["loc"][:3])
-        raise HTTPException(status_code=422,
-                            detail=f"Bad progress data{f' in {where}' if where else ''}.")
+    return await _read_body(request, PROGRESS_BODY_MAX)
 
 
 class _Record(BaseModel):

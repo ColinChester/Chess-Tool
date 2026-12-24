@@ -34,7 +34,8 @@ chess.com data. That leaves three things worth protecting, in this order:
 | Give every API route a rate limit, and list new Stockfish routes as `engine` | `chessstats/ratelimit.py` |
 | Run bulk Stockfish work only through the shared queue | `chessstats/bulk.py` |
 | Cap the depth and time of every search | `MAX_DEPTH`, `ENGINE_SEARCH_TIMEOUT` |
-| Cap every cache and queue, and the size of what `/api/progress/*` accepts | `app.py` |
+| Cap every cache and queue | `app.py` |
+| Read a request body only through `_read_body`, which caps its size, and never repeat it in an error | `app.py`, `tests/test_trainer.py`, `tests/test_progress.py` |
 | With `PROGRESS_STORE=browser`, never store or log what `/api/progress/*` receives | `app.py`; `tests/test_progress.py` covers storing, but nothing tests logging |
 | Never commit secrets, real progress data or `.cache/` | `.gitignore`, `AGENTS.md` |
 

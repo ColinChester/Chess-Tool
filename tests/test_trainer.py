@@ -183,3 +183,33 @@ def test_report_adds_cards_from_engine_mistakes(monkeypatch):
                                                                           played="a2a3")]
     app_module._build_report(ctx, evals, T0)
     assert [c["card_id"] for c in profile.due_cards(USER)] == [profile.card_id(FEN, "d2d3")]
+
+
+def _chunks(n):
+    """`n` KB sent without a Content-Length."""
+    for _ in range(n):
+        yield b" " * 1024
+
+
+def test_oversized_answer_is_refused(client):
+    for content in (_chunks(5), b" " * 4097):
+        r = client.post("/api/trainer/answer", content=content)
+        assert r.status_code == 413
+        assert len(r.content) < 200
+    assert client.post("/api/trainer/answer", content=b" " * 4096).status_code == 422  # read, not JSON
+
+
+def test_bad_answer_names_the_field_without_repeating_it(client):
+    r = client.post("/api/trainer/answer",
+                    json={"username": "x" * 3000, "card_id": "0" * 40, "uci": "e2e4"})
+    assert r.status_code == 422
+    assert "username" in r.json()["detail"]
+    assert len(r.content) < 200
+
+
+@pytest.mark.parametrize("name, value", [("PROGRESS_STORE", "browser"), ("PROFILE_DB", "off")])
+def test_answer_is_refused_unread_when_profiles_are_off(client, monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    r = client.post("/api/trainer/answer", content=_chunks(5))
+    assert r.status_code == 503
+    assert len(r.content) < 200

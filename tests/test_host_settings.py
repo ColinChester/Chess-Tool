@@ -37,6 +37,11 @@ def test_render_blueprint_caps_depth_and_queued_warm_runs():
     assert 'key: WARM_QUEUE_MAX\n        value: "2"' in text
 
 
+def test_render_blueprint_keeps_progress_in_the_browser():
+    text = (ROOT / "render.yaml").read_text()
+    assert "key: PROGRESS_STORE\n        value: browser" in text
+
+
 def test_app_env_int_lower_bound(monkeypatch):
     import app as app_module
     monkeypatch.setenv("X_TEST", "0")

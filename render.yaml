@@ -4,8 +4,9 @@
 # The free instance is small (0.1 CPU, 512 MB RAM at the time of writing), so
 # the engine settings below keep Stockfish within its memory and keep reviews
 # reasonably quick at the cost of shallower analysis. It also sleeps after
-# 15 minutes without visitors and has no lasting disk: the engine cache and
-# player profiles (focus habit, mistake deck) are lost whenever it restarts.
+# 15 minutes without visitors and has no lasting disk: the engine cache is lost
+# whenever it restarts. Players' progress (focus habit, mistake deck) is kept in
+# their own browsers instead (PROGRESS_STORE below).
 services:
   - type: web
     name: chess-stats
@@ -23,6 +24,9 @@ services:
       # Render's proxy sits in front of the app; count the visitor it reports.
       - key: RATE_LIMIT_TRUSTED_PROXIES
         value: "1"
+      # Each visitor's browser keeps their progress; the server stores none.
+      - key: PROGRESS_STORE
+        value: browser
       # Fit Stockfish into the free instance.
       - key: ENGINE_THREADS
         value: "1"

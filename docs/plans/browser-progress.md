@@ -166,3 +166,25 @@ above is up to date; these points differ from the version the user approved:
 - The new routes are off in `server` mode.
 - The page sets `updated_at` on cards and habits. The server ignores it.
 - An answer such as `a1a1` crashed the old route with a 500. Both routes now return 422.
+
+## Changed while building PR 2
+
+- **A backup holds every player saved in the browser**, because the note promises it
+  keeps "progress" safe. Clear is for the player shown.
+- **An answer counts only if the card is still as the deck loaded it** (rule 3 asked
+  only that it still exists). Otherwise the same card answered in two tabs would be
+  scheduled twice. The page shows the grade and says the schedule wasn't changed.
+- **A focus reply isn't saved if the player has no games left.** Rule 2 alone would let
+  a first reply, sent with no habits, bring one back after Clear.
+- **The picker also shows** when the player just looked up has nothing saved but
+  someone else does. Only a player with saved progress is remembered.
+- **Restore**: games already here are kept, since they have no `updated_at`. Dates in
+  the future are refused for games and habits, where they would stop a habit moving on.
+  For cards and `updated_at` they are brought back to a sensible limit, because this
+  page's own clock set them and may have been wrong.
+- **A card can be skipped after a failed answer**, so a restored card that the server
+  refuses doesn't block the deck.
+- **A game review waits for the focus reply**, so it is given the right habit.
+- If saving or the focus request fails, the Analysis tab says why in the habit's place.
+- A Deep report that finishes after the page is closed isn't saved, unlike in `server`
+  mode. Running it again saves it, and is quick while the server has it cached.

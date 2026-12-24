@@ -13,8 +13,9 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import pytest
 import requests
@@ -109,50 +110,75 @@ def browser():
             b.close()
 
 
-@pytest.fixture(scope="session")
-def base_url(browser, tmp_path_factory) -> str:
-    """Boot the real FastAPI app on a free port with Stockfish off."""
-    port = _free_port()
-    profile_db = tmp_path_factory.mktemp("browser_profile") / "profiles.sqlite3"
-    env = _env_without_stockfish(profile_db, port)
+class AppServer:
+    """The real FastAPI app in its own process, with Stockfish off. It can be
+    stopped and started again on the same port, which a browser sees as the same
+    site."""
 
-    proc = subprocess.Popen(
-        [sys.executable, "-c", _SERVER_BOOT],
-        cwd=ROOT,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    url = f"http://127.0.0.1:{port}"
-    try:
+    def __init__(self, profile_db: Path, **env: str):
+        self.port = _free_port()
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.env = {**_env_without_stockfish(profile_db, self.port), **env}
+        self.proc = None
+
+    def start(self) -> None:
+        self.proc = subprocess.Popen(
+            [sys.executable, "-c", _SERVER_BOOT],
+            cwd=ROOT,
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         for _ in range(150):  # up to ~15s for server startup
             try:
-                if requests.get(url + "/", timeout=0.5).ok:
-                    break
+                if requests.get(self.url + "/", timeout=0.5).ok:
+                    return
             except requests.RequestException:
                 pass
-            if proc.poll() is not None:
-                stderr = proc.stderr.read() if proc.stderr else ""
-                raise RuntimeError(f"Server exited during startup ({proc.returncode}): {stderr}")
+            if self.proc.poll() is not None:
+                stderr = self.proc.stderr.read() if self.proc.stderr else ""
+                raise RuntimeError(
+                    f"Server exited during startup ({self.proc.returncode}): {stderr}")
             time.sleep(0.1)
-        else:
-            raise RuntimeError("Server did not become ready in time")
-        yield url
-    finally:
-        proc.terminate()
+        raise RuntimeError("Server did not become ready in time")
+
+    def stop(self) -> None:
+        if self.proc is None:
+            return
+        self.proc.terminate()
         try:
-            proc.wait(timeout=5)
+            self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            proc.kill()
-        if proc.stderr:
-            proc.stderr.close()
+            self.proc.kill()
+            self.proc.wait()
+        if self.proc.stderr:
+            self.proc.stderr.close()
+        self.proc = None
 
 
-@pytest.fixture
-def page(browser, base_url):
-    """Fresh page with external requests stubbed/blocked and pageerror tracking."""
-    context = browser.new_context(viewport={"width": 1400, "height": 1000})
+@contextmanager
+def running(server: AppServer) -> Iterator[AppServer]:
+    try:
+        server.start()
+        yield server
+    finally:
+        server.stop()
+
+
+@pytest.fixture(scope="session")
+def base_url(browser, tmp_path_factory) -> str:
+    """The app in the default mode, where the server keeps progress."""
+    profile_db = tmp_path_factory.mktemp("browser_profile") / "profiles.sqlite3"
+    with running(AppServer(profile_db)) as server:
+        yield server.url
+
+
+@contextmanager
+def site_context(browser, base_url: str, **options):
+    """A fresh browser profile with external requests stubbed or blocked. Fails
+    at the end if a page made an outside request or had an uncaught error."""
+    context = browser.new_context(**{"viewport": {"width": 1400, "height": 1000}, **options})
     blocked_external: list[str] = []
     page_errors: list[str] = []
 
@@ -169,15 +195,22 @@ def page(browser, base_url):
             route.abort()
 
     context.route("**/*", handle_route)
-    pg = context.new_page()
-    pg.on("pageerror", lambda err: page_errors.append(str(err)))
-    pg.goto(base_url)
+    context.on("page", lambda pg: pg.on("pageerror", lambda err: page_errors.append(str(err))))
     try:
-        yield pg
+        yield context
         assert not blocked_external, f"Unexpected external requests blocked: {blocked_external}"
         assert not page_errors, f"Uncaught page errors: {page_errors}"
     finally:
         context.close()
+
+
+@pytest.fixture
+def page(browser, base_url):
+    """Fresh page with external requests stubbed/blocked and pageerror tracking."""
+    with site_context(browser, base_url) as context:
+        pg = context.new_page()
+        pg.goto(base_url)
+        yield pg
 
 
 @pytest.fixture

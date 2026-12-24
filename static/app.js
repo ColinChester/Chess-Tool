@@ -124,7 +124,9 @@ async function runReport() {
         : Array.isArray(det) ? det.map((e) => e.msg || JSON.stringify(e)).join("; ")
         : "Request failed (" + res.status + ")");
     }
+    saveProgress(data);                 // even if superseded: it's still that player's
     if (runId !== REPORT_RUN) return;   // a newer Analyze click superseded this one
+    D_PICK = null;                      // Practice follows the new report
     render(data);
     show("report");
     const deep = data.meta && data.meta.deep;
@@ -165,6 +167,7 @@ function startDeepPolling(initial, runId) {
     try {
       const r = await fetch("/api/deep-job?job=" + encodeURIComponent(initial.job));
       const s = await r.json();
+      if (r.ok && s.status === "done" && s.result) saveProgress(s.result);
       if (runId !== REPORT_RUN) return;
       if (!r.ok || s.status === "error") {
         const badge = $("deepbadge");
@@ -1070,8 +1073,10 @@ async function openReview(uuid) {
     [60, "Still working. If this game isn't cached yet, the app may also be waiting on chess.com."],
   ]);
   try {
-    const focus = (LAST_REPORT && LAST_REPORT.focus_habit && LAST_REPORT.focus_habit.key) || "";
-    const r = await fetch(`/api/review?username=${encodeURIComponent(CURRENT_USER)}&uuid=${encodeURIComponent(uuid)}`
+    const report = LAST_REPORT, user = CURRENT_USER;
+    if (report && report.focusReady) await report.focusReady;
+    const focus = (report && report.focus_habit && report.focus_habit.key) || "";
+    const r = await fetch(`/api/review?username=${encodeURIComponent(user)}&uuid=${encodeURIComponent(uuid)}`
       + (focus ? `&focus=${encodeURIComponent(focus)}` : ""));
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Review failed");
@@ -1609,16 +1614,480 @@ $("drillNext").onclick = () => {
   else loadDrill(P_IDX + 1);
 };
 
+/* ===================== progress: habit and mistake cards ===================== */
+// Everything a player builds up goes through `Progress`. It has two versions:
+// with PROGRESS_STORE=server the server saves it (/api/trainer/*), and with
+// "browser" this page saves it in IndexedDB and asks /api/progress/* to apply
+// the rules. The server says which in <meta name="progress-store">.
+//
+//   applyReport(report)       saves a report's findings; the focus habit or null
+//   due(user)                 {cards, saved, enabled}: up to 10 cards due now
+//   answer(user, card, uci)   grades a move and reschedules the card
+//   players()                 players with saved progress   (the rest: browser only)
+//   focus(user)               works out the focus habit again
+//   exportBackup()            everything saved here, as an object for a JSON file
+//   importBackup(text)        merges a backup; how many records it changed
+//   clear(user)               deletes one player's progress
+const DECK_SIZE = 10;
+
+const ServerProgress = {
+  inBrowser: false,
+  async applyReport(report) { return report.focus_habit; },
+  async due(user) {
+    const r = await fetch(`/api/trainer/due?${new URLSearchParams({ username: user, limit: DECK_SIZE })}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error((d && d.detail) || "Could not load your deck.");
+    return d;
+  },
+  async answer(user, card, uci) {
+    const r = await fetch("/api/trainer/answer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: user, card_id: card.card_id, uci }),
+    });
+    const g = await r.json();
+    if (!r.ok) throw new MoveRefused(g);
+    return g;
+  },
+};
+
+// The server answered, but wouldn't grade the move.
+class MoveRefused extends Error {
+  constructor(reply) {
+    super(typeof (reply && reply.detail) === "string" ? reply.detail
+      : "That move didn't work — try again.");
+  }
+}
+
+// ---- IndexedDB ----
+// Times are Unix seconds and usernames are lower case. Every write is one
+// transaction, so it happens completely or not at all. A transaction ends by
+// itself if it waits for anything but its own requests, so never fetch in one.
+const STORES = {
+  games: ["username", "uuid"],
+  cards: ["username", "card_id"],
+  habits: ["username", "habit_key", "started_at"],
+};
+const STORAGE_PROBLEM = "Progress can't be saved in this browser right now. Its storage may be "
+  + "blocked (as in some private windows) or full. Reports and drills still work.";
+class StorageProblem extends Error {
+  constructor(cause) { super(STORAGE_PROBLEM); this.cause = cause; }
+}
+// The kind of transaction that last failed, or "". Reading still works when the
+// storage is full, so only a successful write ends a problem with writing.
+let STORAGE_FAILED = "";
+
+const nowSeconds = () => Date.now() / 1000;
+const playerKey = (name) => String(name).trim().replace(/^@/, "").toLowerCase();
+const idbResult = (req) => new Promise((resolve, reject) => {
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+// All of one player's keys: an array sorts after every string and number.
+const ofPlayer = (user) => IDBKeyRange.bound([user], [user, []]);
+
+let dbOpening = null;
+function openDb() {
+  if (dbOpening) return dbOpening;
+  const opening = new Promise((resolve, reject) => {
+    const req = indexedDB.open("chess-stats-progress", 1);   // throws where storage is off
+    const timer = setTimeout(() => reject(new Error("storage didn't open")), 5000);
+    req.onupgradeneeded = () => {
+      for (const [name, keyPath] of Object.entries(STORES))
+        req.result.createObjectStore(name, { keyPath });
+    };
+    req.onerror = () => { clearTimeout(timer); reject(req.error); };
+    req.onsuccess = () => {
+      clearTimeout(timer);
+      const db = req.result;
+      const forget = () => { if (dbOpening === opening) dbOpening = null; };
+      db.onclose = forget;
+      db.onversionchange = () => { forget(); db.close(); };
+      resolve(db);
+    };
+  });
+  opening.catch(() => { if (dbOpening === opening) dbOpening = null; });   // try again next time
+  return (dbOpening = opening);
+}
+
+// Runs work({games, cards, habits}) in one transaction and returns its result
+// once that is safely saved. Any failure undoes all of it.
+async function inStorage(mode, work) {
+  try {
+    const names = Object.keys(STORES);
+    let tx;
+    try {
+      tx = (await openDb()).transaction(names, mode);
+    } catch (e) {
+      if (!e || e.name !== "InvalidStateError") throw e;
+      dbOpening = null;                     // the browser closed the connection: reopen it
+      tx = (await openDb()).transaction(names, mode);
+    }
+    const saved = new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || new Error("not saved"));
+    });
+    let out;
+    try {
+      out = await work(Object.fromEntries(names.map((n) => [n, tx.objectStore(n)])));
+    } catch (e) {
+      saved.catch(() => {});
+      try { tx.abort(); } catch (_) { /* already undone */ }
+      throw e;
+    }
+    await saved;
+    if (mode === "readwrite" || STORAGE_FAILED === "readonly") STORAGE_FAILED = "";
+    return out;
+  } catch (e) {
+    if (STORAGE_FAILED !== "readwrite") STORAGE_FAILED = mode;
+    throw new StorageProblem(e);
+  } finally {
+    showStorageProblem();
+  }
+}
+
+async function postProgress(path, body, seconds) {
+  const stop = new AbortController();
+  const timer = seconds && setTimeout(() => stop.abort(), seconds * 1000);
+  try {
+    const r = await fetch(path, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal: stop.signal,
+    });
+    const d = await r.json();
+    if (!r.ok) throw new MoveRefused(d);
+    return d;
+  } catch (e) {
+    if (e instanceof MoveRefused) throw e;
+    throw new Error("Couldn't get an answer from the server. Please try again.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---- records ----
+// The keys of CAUSES in chessstats/motifs.py. The server refuses any other.
+const CAUSE_KEYS = ["walked_into_mate", "missed_mate", "hung_piece", "ignored_threat",
+  "allowed_fork", "missed_free_piece", "missed_fork", "allowed_tactic", "threw_win",
+  "clock_panic", "early_queen", "late_castle"];
+const TOP_LEVEL = 7;             // a card at this level is retired
+const FOCUS_GAMES = 1000, FOCUS_HABITS = 500;    // most the server takes
+const CARD_FACTS = ["card_id", "fen", "best_uci", "best_san", "played_uci", "played_san", "cause",
+  "what", "ask", "side", "cause_label", "kind", "prompt", "hints"];
+
+const pickFields = (o, fields) => Object.fromEntries(fields.map((f) => [f, o[f] ?? null]));
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+// A time for updated_at that is always later than the record's last one.
+const laterThan = (old) => Math.max(nowSeconds(), old ? old.updated_at + 0.001 : 0);
+
+const newestGames = (games) => games
+  .sort((a, b) => compare(b.end_time, a.end_time) || compare(b.uuid, a.uuid))
+  .slice(0, FOCUS_GAMES).map((g) => pickFields(g, ["uuid", "end_time", "causes"]));
+const HABIT_FIELDS = ["habit_key", "started_at", "baseline_per_game", "status", "graduated_at"];
+const habitsToSend = (habits) => habits
+  .sort((a, b) => (b.status === "active") - (a.status === "active")
+    || compare(b.started_at, a.started_at) || compare(a.habit_key, b.habit_key))
+  .slice(0, FOCUS_HABITS).map((h) => pickFields(h, HABIT_FIELDS));
+
+const LAST_PLAYER_KEY = "chessstats.lastPlayer";
+function lastPlayer() {
+  try { return localStorage.getItem(LAST_PLAYER_KEY); } catch (_) { return null; }
+}
+function rememberPlayer(user) {
+  try {
+    if (user) localStorage.setItem(LAST_PLAYER_KEY, user);
+    else localStorage.removeItem(LAST_PLAYER_KEY);
+  } catch (_) { /* Practice then opens the first saved player */ }
+}
+
+const SAVING = new Map();        // username -> applyReport under way
+
+const BrowserProgress = {
+  inBrowser: true,
+
+  applyReport(report) {
+    const facts = report.progress_facts;
+    if (!facts) return Promise.resolve(null);     // no engine data in this one
+    const user = playerKey(report.player.username);
+    const job = (async () => {
+      await inStorage("readwrite", async ({ games, cards }) => {
+        const known = new Set((await idbResult(cards.getAllKeys(ofPlayer(user)))).map((k) => k[1]));
+        const now = nowSeconds();
+        for (const g of facts.games)
+          games.put({ username: user, ...pickFields(g, ["uuid", "end_time", "causes"]) });
+        for (const c of facts.cards) {
+          if (known.has(c.card_id)) continue;     // it keeps its schedule
+          cards.put({ username: user, ...pickFields(c, CARD_FACTS), level: 0, due_at: now,
+            last_result: null, created_at: now, updated_at: now });
+        }
+      });
+      if (LAST_REPORT === report) rememberPlayer(user);
+      return this.focus(user);
+    })();
+    SAVING.set(user, job);
+    const done = () => { if (SAVING.get(user) === job) SAVING.delete(user); };
+    job.then(done, done);
+    return job;
+  },
+
+  async focus(user) {
+    // A second try, in case another tab changes the habits during the request.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const [games, habits] = await inStorage("readonly", async (s) => [
+        newestGames(await idbResult(s.games.getAll(ofPlayer(user)))),
+        habitsToSend(await idbResult(s.habits.getAll(ofPlayer(user))))]);
+      if (!games.length) return null;
+      const reply = await postProgress("/api/progress/focus", { games, habits }, 20);
+      const outcome = await inStorage("readwrite", async (s) => {
+        // Cleared meanwhile: don't bring a habit back.
+        if (!await idbResult(s.games.count(ofPlayer(user)))) return "cleared";
+        const stored = await idbResult(s.habits.getAll(ofPlayer(user)));
+        if (JSON.stringify(habitsToSend(stored)) !== JSON.stringify(habits)) return "changed";
+        for (const h of reply.changed_habits) {
+          const old = stored.find((o) => o.habit_key === h.habit_key && o.started_at === h.started_at);
+          s.habits.put({ username: user, ...pickFields(h, HABIT_FIELDS), updated_at: laterThan(old) });
+        }
+        return "saved";
+      });
+      if (outcome === "cleared") return null;
+      if (outcome === "saved") return reply.focus_habit;
+    }
+    throw new Error("Your progress is changing in another tab. Run Analyze again to see your focus habit.");
+  },
+
+  async due(user) {
+    // A report being saved may add cards or change the habit that comes first.
+    await (SAVING.get(user) || Promise.resolve()).catch(() => {});
+    const [cards, habits] = await inStorage("readonly", async (s) => [
+      await idbResult(s.cards.getAll(ofPlayer(user))),
+      await idbResult(s.habits.getAll(ofPlayer(user)))]);
+    const active = habits.filter((h) => h.status === "active")
+      .sort((a, b) => compare(b.started_at, a.started_at))[0];
+    const later = (c) => (active && c.cause === active.habit_key ? 0 : 1);
+    const now = nowSeconds();
+    const due = cards.filter((c) => c.due_at !== null && c.due_at <= now)
+      .sort((a, b) => later(a) - later(b) || compare(a.due_at, b.due_at)
+        || compare(a.created_at, b.created_at) || compare(a.card_id, b.card_id));
+    return { cards: due.slice(0, DECK_SIZE), saved: cards.length, enabled: true };
+  },
+
+  // Adds `unsaved` to the reply, with the reason, if the schedule wasn't changed.
+  async answer(user, card, uci) {
+    const g = await postProgress("/api/progress/answer",
+      { card: pickFields(card, ["card_id", "fen", "best_uci", "what", "level"]), uci });
+    try {
+      const counted = await inStorage("readwrite", async ({ cards }) => {
+        const stored = await idbResult(cards.get([user, card.card_id]));
+        if (!stored || ["level", "due_at", "updated_at"].some((f) => stored[f] !== card[f])) return false;
+        cards.put({ ...stored, level: g.level,
+          due_at: g.delay_seconds === null ? null : nowSeconds() + g.delay_seconds,
+          last_result: g.correct ? "correct" : "wrong", updated_at: laterThan(stored) });
+        return true;
+      });
+      if (!counted) g.unsaved = "This card was answered, changed or cleared somewhere else since "
+        + "it was loaded, so its schedule wasn't changed.";
+    } catch (e) {
+      g.unsaved = "This answer couldn't be saved, so the card stays due.";
+    }
+    return g;
+  },
+
+  players() {
+    return inStorage("readonly", async (stores) => {
+      const found = new Set();
+      for (const store of Object.values(stores)) {
+        let from = null, cursor;             // jump from one player to the next
+        while ((cursor = await idbResult(store.openKeyCursor(from)))) {
+          found.add(cursor.key[0]);
+          from = IDBKeyRange.lowerBound([cursor.key[0], []]);
+        }
+      }
+      return [...found].sort();
+    });
+  },
+
+  exportBackup() {
+    return inStorage("readonly", async (s) => ({
+      format: BACKUP_FORMAT, version: BACKUP_VERSION, exported_at: nowSeconds(),
+      games: await idbResult(s.games.getAll()),
+      cards: await idbResult(s.cards.getAll()),
+      habits: await idbResult(s.habits.getAll()),
+    }));
+  },
+
+  async importBackup(text) {
+    const backup = readBackup(text, nowSeconds());     // throws before anything is written
+    return inStorage("readwrite", async (s) => {
+      const changed = { games: 0, cards: 0, habits: 0 };
+      const keyOf = (name, r) => JSON.stringify(STORES[name].map((f) => r[f]));
+      const merged = {};
+      for (const name of Object.keys(STORES)) {
+        const here = new Map((await idbResult(s[name].getAll())).map((r) => [keyOf(name, r), r]));
+        for (const r of backup[name]) {
+          const old = here.get(keyOf(name, r));
+          // The later copy of a card or habit wins. A game is a fact: keep ours.
+          if (old && (name === "games" || r.updated_at <= old.updated_at)) continue;
+          s[name].put(r);
+          here.set(keyOf(name, r), r);
+          changed[name]++;
+        }
+        merged[name] = [...here.values()];
+      }
+      // Two active habits for one player: the one started first stays.
+      for (const user of new Set(backup.habits.map((h) => h.username))) {
+        merged.habits.filter((h) => h.username === user && h.status === "active")
+          .sort((a, b) => compare(a.started_at, b.started_at) || compare(a.habit_key, b.habit_key))
+          .slice(1).forEach((h) => s.habits.delete([user, h.habit_key, h.started_at]));
+      }
+      return changed;
+    });
+  },
+
+  clear(user) {
+    return inStorage("readwrite", async (stores) => {
+      for (const store of Object.values(stores)) store.delete(ofPlayer(user));
+    });
+  },
+};
+
+// ---- backup files ----
+// A backup may come from anyone, so it is checked in full before anything is
+// saved, and only the fields named here are copied out of it.
+const BACKUP_FORMAT = "chess-stats-progress", BACKUP_VERSION = 1;
+const BACKUP_MAX_BYTES = 100 * 1024 * 1024;
+const DAY_SECONDS = 86400;
+
+const isText = (max) => (v) => typeof v === "string" && v.length <= max;
+const isTextOrNull = (max) => (v) => v === null || isText(max)(v);
+const isMatch = (re) => (v) => typeof v === "string" && re.test(v);
+const isBetween = (lo, hi) => (v) => typeof v === "number" && v >= lo && v <= hi;
+const isWhole = (hi) => (v) => Number.isInteger(v) && v >= 0 && v <= hi;
+const isOneOf = (...values) => (v) => values.includes(v);
+const isPlain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isMove = isMatch(/^[a-h][1-8][a-h][1-8][qrbn]?$/);
+
+// A position the boards can draw. The server checks that it can be played.
+function isPosition(fen) {
+  if (!isMatch(/^[pnbrqkPNBRQK1-8/]+ [wb] (-|[KQkq]{1,4}) (-|[a-h][36]) \d{1,4} \d{1,4}$/)(fen)
+      || fen.length > 100) return false;
+  const rows = fen.split(" ")[0].split("/");
+  const width = (row) => [...row].reduce((n, ch) => n + (/\d/.test(ch) ? +ch : 1), 0);
+  return rows.length === 8 && rows.every((row) => width(row) === 8)
+    && ["K", "k"].every((king) => rows.join("").split(king).length === 2);
+}
+
+function backupRules(now) {
+  const username = isMatch(/^[a-z0-9_-]{1,50}$/);
+  // These come from the server or chess.com, so they can't be in the future.
+  // Ones that are would stop a habit from ever moving on.
+  const past = isBetween(0, now + DAY_SECONDS);
+  const time = isBetween(0, 1e11);
+  return {
+    games: {
+      username, uuid: isMatch(/^[\w.:-]{1,100}$/),
+      end_time: (v) => Number.isInteger(v) && past(v),
+      causes: (v) => isPlain(v) && Object.entries(v).every(
+        ([key, n]) => CAUSE_KEYS.includes(key) && isWhole(1000)(n)),
+    },
+    cards: {
+      username, card_id: isMatch(/^[0-9a-f]{40}$/), fen: isPosition,
+      best_uci: isMove, best_san: isTextOrNull(20), played_uci: isMove, played_san: isTextOrNull(20),
+      cause: isOneOf(null, ...CAUSE_KEYS), what: isTextOrNull(2000), ask: isTextOrNull(2000),
+      side: isOneOf("white", "black"), cause_label: isTextOrNull(100), kind: isTextOrNull(100),
+      prompt: isText(200),
+      hints: (v) => Array.isArray(v) && v.length <= 3 && v.every(isText(2000)),
+      level: isWhole(TOP_LEVEL),
+      due_at: (v, card) => (card.level === TOP_LEVEL ? v === null : time(v)),
+      last_result: isOneOf(null, "correct", "wrong"), created_at: time, updated_at: time,
+    },
+    habits: {
+      username, habit_key: isOneOf(...CAUSE_KEYS), started_at: past,
+      baseline_per_game: isBetween(0, 1000), status: isOneOf("active", "graduated"),
+      graduated_at: (v, habit) => (habit.status === "graduated" ? past(v) : v === null),
+      updated_at: time,
+    },
+  };
+}
+
+// The records in a backup file, or an Error that says what is wrong with it.
+function readBackup(text, now) {
+  let data;
+  try { data = JSON.parse(text); } catch (_) { data = null; }
+  if (!isPlain(data) || data.format !== BACKUP_FORMAT) throw new Error("That file isn't a Chess Stats backup.");
+  if (data.version !== BACKUP_VERSION)
+    throw new Error("That backup was made by a different version of Chess Stats.");
+  const out = {};
+  for (const [name, fields] of Object.entries(backupRules(now))) {
+    if (!Array.isArray(data[name])) throw new Error(`That backup is damaged: it has no list of ${name}.`);
+    const seen = new Set();
+    out[name] = data[name].map((r, i) => {
+      const bad = !isPlain(r) ? "record" : Object.keys(fields).find((f) => !fields[f](r[f], r));
+      if (bad) throw new Error(`That backup can't be used: bad ${bad} in ${name}, item ${i + 1}.`);
+      const key = STORES[name].map((f) => r[f]).join("\n");
+      if (seen.has(key)) throw new Error(`That backup can't be used: ${name}, item ${i + 1} is a repeat.`);
+      seen.add(key);
+      return pickFields(r, Object.keys(fields));
+    });
+  }
+  // This page's clock set these, and it may have been wrong. A time far ahead
+  // would hide a card, or beat every later change to it.
+  for (const c of out.cards) {
+    c.side = c.fen.split(" ")[1] === "w" ? "white" : "black";
+    if (c.due_at !== null) c.due_at = Math.min(c.due_at, now + 90 * DAY_SECONDS);
+    c.created_at = Math.min(c.created_at, now);
+  }
+  for (const r of [...out.cards, ...out.habits]) r.updated_at = Math.min(r.updated_at, now);
+  return out;
+}
+
+const Progress = (() => {
+  const meta = document.querySelector('meta[name="progress-store"]');
+  return meta && meta.content === "browser" ? BrowserProgress : ServerProgress;
+})();
+
+// Save what a report found, then show the focus habit if that report is still
+// on screen. Never holds up the report. `focusReady` lets a game review wait.
+function saveProgress(report) {
+  if (Progress.inBrowser) report.focusReady = showFocusFrom(Progress.applyReport(report), report);
+}
+
+async function showFocusFrom(working, report) {
+  let problem = "";
+  try {
+    report.focus_habit = await working;
+  } catch (e) {
+    problem = e.message;
+  }
+  if (LAST_REPORT !== report) return;
+  renderFocus(report.focus_habit);
+  if (problem) {
+    $("focusHabit").innerHTML = `<div class="warnnote focusnote">${esc(problem)}</div>`;
+    $("focusHabit").classList.remove("hidden");
+  }
+  // Waiting on the Practice tab for the first cards? Show them.
+  if (VIEW !== "practice") return;
+  if (!D_CARDS.length) loadDeck();
+  else { await loadPlayers(); renderProgressControls(); }
+}
+
 /* ===================== your mistakes (spaced repetition) ===================== */
-// Positions where the player went wrong in their own games, served by
-// /api/trainer/due and graded by /api/trainer/answer. Reuses the drill board.
+// Positions where the player went wrong in their own games, from `Progress`.
+// Reuses the drill board.
 const DECK_EMPTY = "Play and analyze a few games with Deep analysis on to build your deck.";
 let D_USER = null, D_CARDS = [], D_IDX = 0, D_SEL = null, D_DONE = false, D_BUSY = false;
 let D_HINTS = 0, D_SCORE = { good: 0, total: 0 };
-let D_ARROWS = [], D_LAST = null;
+let D_ARROWS = [], D_LAST = null, D_SKIPPED = 0;
+let D_RUN = 0;                   // bumped to drop replies meant for an earlier deck
+let D_ASK = 0;                   // the same, for choosing whose deck to load
+let D_PICK = null;               // the player chosen in the picker
+let SAVED_PLAYERS = [];          // players with progress in this browser
+let CLEAR_USER = null;           // whose progress the open "Clear" confirmation is about
 
 function deckUser() {
-  return LAST_REPORT && LAST_REPORT.player ? LAST_REPORT.player.username : null;
+  const reported = LAST_REPORT && LAST_REPORT.player ? LAST_REPORT.player.username : null;
+  if (!Progress.inBrowser) return reported;
+  if (D_PICK || reported) return D_PICK || playerKey(reported);
+  const last = lastPlayer();
+  return SAVED_PLAYERS.includes(last) ? last : SAVED_PLAYERS[0] || null;
 }
 
 function deckMessage(html) {
@@ -1629,30 +2098,61 @@ function deckMessage(html) {
   $("deckTheme").textContent = "";
 }
 
-async function loadDeck(force = false) {
-  const user = deckUser();
-  if (!user) { D_USER = null; $("deckScore").textContent = ""; deckMessage(DECK_EMPTY); return; }
-  // Keep an in-progress session when coming back to the tab.
-  if (!force && user === D_USER && D_CARDS.length) return;
-  D_USER = user; D_CARDS = []; D_IDX = 0; D_SCORE = { good: 0, total: 0 };
-  $("deckScore").textContent = "";
-  deckMessage(`<div class="loading" style="padding:4px 0"><div class="spinner"></div>Loading your deck…</div>`);
+const DECK_NO_STORAGE = "Your deck isn't available while progress can't be saved.";
+const DECK_LOADING = `<div class="loading" style="padding:4px 0"><div class="spinner"></div>Loading your deck…</div>`;
+
+// False if the browser's storage can't be read.
+async function loadPlayers() {
   try {
-    const r = await fetch(`/api/trainer/due?${new URLSearchParams({ username: user, limit: 10 })}`);
-    const d = await r.json();
-    if (!r.ok) throw new Error((d && d.detail) || "Could not load your deck.");
+    SAVED_PLAYERS = await Progress.players();
+    return true;
+  } catch (e) {
+    SAVED_PLAYERS = [];
+    return false;
+  }
+}
+
+async function loadDeck(force = false) {
+  const ask = ++D_ASK;
+  let readable = true;
+  if (Progress.inBrowser) {
+    if (force) { D_RUN++; D_CARDS = []; }
+    if (!D_CARDS.length) deckMessage(DECK_LOADING);
+    readable = await loadPlayers();
+    if (ask !== D_ASK) return;
+  }
+  const user = deckUser();
+  // Keep an in-progress session when coming back to the tab.
+  if (!force && user && user === D_USER && D_CARDS.length) { renderProgressControls(); return; }
+  const run = ++D_RUN;
+  D_USER = user; D_CARDS = []; D_IDX = 0; D_SCORE = { good: 0, total: 0 };
+  D_SKIPPED = 0; D_BUSY = false;
+  $("deckScore").textContent = "";
+  renderProgressControls();
+  if (!readable) { deckMessage(DECK_NO_STORAGE); return; }
+  if (!user) { deckMessage(DECK_EMPTY); return; }
+  deckMessage(DECK_LOADING);
+  try {
+    const d = await Progress.due(user);
+    if (run !== D_RUN) return;
     if (d.enabled === false) { deckMessage("Your mistake deck is turned off on this server."); return; }
     D_CARDS = d.cards || [];
-    if (!D_CARDS.length) { deckMessage(DECK_EMPTY); return; }
+    if (!D_CARDS.length) {
+      deckMessage(d.saved ? "No cards are due right now. The ones you've answered come back on their schedule."
+        : DECK_EMPTY);
+      return;
+    }
     loadCard(0);
   } catch (e) {
+    if (run !== D_RUN) return;
     deckMessage(`<div class="warnnote">⚠ ${esc(e.message)}</div>`);
   }
 }
 
 function deckFinished() {
   const s = D_SCORE;
-  deckMessage(`<p>That's every card due for now — ${s.good} of ${s.total} solved.
+  deckMessage(`<p>That's every card due for now — ${s.good} of ${s.total} solved${
+      D_SKIPPED ? `, ${D_SKIPPED} skipped` : ""}.
       Cards you missed come back in about ten minutes; the rest return over the coming days.</p>
     <button id="deckAgain" class="btn-ghost">Check for due cards</button>`);
   $("deckAgain").onclick = () => loadDeck(true);
@@ -1701,21 +2201,13 @@ function dSquareClick(sq) {
 }
 
 async function submitCard(uci) {
-  const c = D_CARDS[D_IDX];
+  const c = D_CARDS[D_IDX], run = D_RUN;
   D_BUSY = true;
+  $("deckNext").classList.add("hidden");
   $("deckFeedback").innerHTML = `<div class="loading" style="padding:14px"><div class="spinner"></div>Checking…</div>`;
   try {
-    const r = await fetch("/api/trainer/answer", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: D_USER, card_id: c.card_id, uci }),
-    });
-    const g = await r.json();
-    if (!r.ok) {
-      const msg = typeof (g && g.detail) === "string" ? g.detail : "That move didn't work — try again.";
-      $("deckFeedback").innerHTML = `<div class="warnnote">${esc(msg)}</div>`;
-      D_SEL = null; drawDeckBoard();
-      return;
-    }
+    const g = await Progress.answer(D_USER, c, uci);
+    if (run !== D_RUN) return;      // saved, but another deck is on screen now
     D_DONE = true; D_SEL = null;
     D_SCORE.total++; if (g.correct) D_SCORE.good++;
     D_ARROWS = [{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: g.correct ? "#7cc66e" : "#e0934a" }];
@@ -1729,9 +2221,16 @@ async function submitCard(uci) {
     $("deckNext").classList.remove("hidden");
     $("deckNext").textContent = D_IDX >= D_CARDS.length - 1 ? "Finish ›" : "Next card ›";
   } catch (e) {
-    $("deckFeedback").innerHTML = `<div class="warnnote">⚠ ${esc(e.message)}</div>`;
+    if (run !== D_RUN) return;
+    const refused = e instanceof MoveRefused;
+    $("deckFeedback").innerHTML = `<div class="warnnote">${refused ? "" : "⚠ "}${esc(e.message)}</div>`;
+    if (refused || Progress.inBrowser) { D_SEL = null; drawDeckBoard(); }
+    if (Progress.inBrowser) {       // a restored card may be one the server never accepts
+      $("deckNext").classList.remove("hidden");
+      $("deckNext").textContent = "Skip this card ›";
+    }
   } finally {
-    D_BUSY = false;
+    if (run === D_RUN) D_BUSY = false;
   }
 }
 
@@ -1758,7 +2257,8 @@ function renderCardFeedback(g, c) {
     ? `<div class="alegend"><span class="adot warn"></span>your move<span class="adot best"></span>better move (${esc(g.best_san)})</div>` : "";
   $("deckFeedback").innerHTML = `
     <div class="fbhead">${verdict}${cls} <b>${esc(g.played_san)}</b>
-      <span class="fbeval">${esc(nextDueText(g))}</span></div>
+      <span class="fbeval">${g.unsaved ? "" : esc(nextDueText(g))}</span></div>
+    ${g.unsaved ? `<div class="warnnote unsaved">${esc(g.unsaved)}</div>` : ""}
     <div class="fbbody">${body}</div>
     ${g.what ? `<div class="fbprinciple"><b>In your game, ${esc(c.played_san)}:</b> ${esc(g.what)}</div>` : ""}
     ${legend}`;
@@ -1774,9 +2274,122 @@ $("deckHint").onclick = () => {
   $("deckHint").disabled = D_HINTS >= c.hints.length;
 };
 $("deckNext").onclick = () => {
+  if (D_BUSY) return;
+  if (!D_DONE) D_SKIPPED++;
   if (D_IDX >= D_CARDS.length - 1) deckFinished();
   else loadCard(D_IDX + 1);
 };
+
+/* ---- progress kept in this browser: player picker, backup, restore, clear ---- */
+function showStorageProblem() {
+  $("progressProblem").textContent = STORAGE_FAILED ? STORAGE_PROBLEM : "";
+  $("progressProblem").classList.toggle("hidden", !STORAGE_FAILED);
+}
+
+function progressStatus(text, failed = false) {
+  $("progressStatus").textContent = text;
+  $("progressStatus").classList.toggle("failed", failed);
+}
+
+// Who is shown, and what can be done with what is saved.
+function renderProgressControls() {
+  if (!Progress.inBrowser) return;
+  const names = [...new Set([...SAVED_PLAYERS, ...(D_USER ? [D_USER] : [])])].sort();
+  $("playerPickRow").classList.toggle("hidden", names.length < 2);
+  $("playerPick").innerHTML = names.map((n) =>
+    `<option value="${esc(n)}"${n === D_USER ? " selected" : ""}>${esc(n)}</option>`).join("");
+  $("backupBtn").disabled = !SAVED_PLAYERS.length;
+  $("clearBtn").disabled = !SAVED_PLAYERS.includes(D_USER);
+  if (CLEAR_USER !== D_USER) closeClearConfirm();
+}
+
+function closeClearConfirm() {
+  CLEAR_USER = null;
+  $("clearConfirm").classList.add("hidden");
+  $("clearBtn").setAttribute("aria-expanded", "false");
+}
+
+function bindProgressControls() {
+  $("progressBox").classList.remove("hidden");
+  $("playerPick").onchange = () => {
+    D_PICK = $("playerPick").value;
+    rememberPlayer(D_PICK);
+    progressStatus("");
+    loadDeck(true);
+  };
+
+  $("backupBtn").onclick = async () => {
+    try {
+      const backup = await Progress.exportBackup();
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `chess-stats-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const n = SAVED_PLAYERS.length;
+      progressStatus(`Backup downloaded. It holds the progress of ${
+        n === 1 ? SAVED_PLAYERS[0] : `all ${n} players saved here`}.`);
+    } catch (e) {
+      progressStatus("The backup couldn't be made. " + e.message, true);
+    }
+  };
+
+  $("restoreBtn").onclick = () => $("restoreFile").click();
+  $("restoreFile").onchange = async () => {
+    const file = $("restoreFile").files[0];
+    $("restoreFile").value = "";            // so the same file can be chosen again
+    if (!file) return;
+    progressStatus("Restoring…");
+    try {
+      if (file.size > BACKUP_MAX_BYTES) throw new Error("That file is too big to be a Chess Stats backup.");
+      const n = await Progress.importBackup(await file.text());
+      const total = n.games + n.cards + n.habits;
+      progressStatus(total ? `Backup restored: ${n.games} games, ${n.cards} cards and ${n.habits} habits added or updated.`
+        : "Nothing to restore: this browser already has everything in that backup.");
+    } catch (e) {
+      progressStatus(`${e.message} Nothing was changed.`, true);
+      return;
+    }
+    loadDeck(true);
+    // The habit on the Analysis tab may have changed too.
+    const report = LAST_REPORT;
+    if (report && report.progress_facts)
+      report.focusReady = showFocusFrom(Progress.focus(playerKey(report.player.username)), report);
+  };
+
+  $("clearBtn").onclick = () => {
+    if (CLEAR_USER) { closeClearConfirm(); return; }
+    CLEAR_USER = D_USER;
+    $("clearText").textContent = `Delete the saved games, focus habits and mistake cards of ${CLEAR_USER} from this browser? This can't be undone.`;
+    $("clearConfirm").classList.remove("hidden");
+    $("clearBtn").setAttribute("aria-expanded", "true");
+    $("clearNo").focus();
+  };
+  const cancel = () => { closeClearConfirm(); $("clearBtn").focus(); };
+  $("clearNo").onclick = cancel;
+  $("clearConfirm").addEventListener("keydown", (e) => { if (e.key === "Escape") cancel(); });
+  $("clearYes").onclick = async () => {
+    const user = CLEAR_USER;
+    closeClearConfirm();
+    $("progressStatus").focus();            // the buttons may be disabled after this
+    try {
+      await Progress.clear(user);
+    } catch (e) {
+      progressStatus(`Nothing was cleared. ${e.message}`, true);
+      return;
+    }
+    progressStatus(`The progress of ${user} was cleared from this browser.`);
+    if (D_PICK === user) D_PICK = null;
+    if (lastPlayer() === user) rememberPlayer(null);
+    if (LAST_REPORT && playerKey(LAST_REPORT.player.username) === user) {
+      LAST_REPORT.focus_habit = null;
+      renderFocus(null);
+    }
+    loadDeck(true);
+  };
+}
+if (Progress.inBrowser) bindProgressControls();
 
 /* ===================== analysis board (sandbox) ===================== */
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";

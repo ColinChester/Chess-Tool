@@ -1745,6 +1745,9 @@ async function inStorage(mode, work) {
   }
 }
 
+// Give up on an answer after this long. Stockfish itself is stopped sooner.
+const ANSWER_SECONDS = 150;
+
 async function postProgress(path, body, seconds) {
   const stop = new AbortController();
   const timer = seconds && setTimeout(() => stop.abort(), seconds * 1000);
@@ -1873,7 +1876,7 @@ const BrowserProgress = {
   // Adds `unsaved` to the reply, with the reason, if the schedule wasn't changed.
   async answer(user, card, uci) {
     const g = await postProgress("/api/progress/answer",
-      { card: pickFields(card, ["card_id", "fen", "best_uci", "what", "level"]), uci });
+      { card: pickFields(card, ["card_id", "fen", "best_uci", "what", "level"]), uci }, ANSWER_SECONDS);
     try {
       const counted = await inStorage("readwrite", async ({ cards }) => {
         const stored = await idbResult(cards.get([user, card.card_id]));
@@ -2021,6 +2024,8 @@ function readBackup(text, now) {
     const seen = new Set();
     out[name] = data[name].map((r, i) => {
       const bad = !isPlain(r) ? "record" : Object.keys(fields).find((f) => !fields[f](r[f], r));
+      if (["end_time", "started_at", "graduated_at"].includes(bad) && r[bad] > now)
+        throw new Error("That backup has dates in the future. Is the date on this computer right?");
       if (bad) throw new Error(`That backup can't be used: bad ${bad} in ${name}, item ${i + 1}.`);
       const key = STORES[name].map((f) => r[f]).join("\n");
       if (seen.has(key)) throw new Error(`That backup can't be used: ${name}, item ${i + 1} is a repeat.`);

@@ -131,8 +131,10 @@ Your progress is your analysed games, focus habits and mistake cards.
 - **Run locally** (`PROGRESS_STORE=server`, the default), it is in a SQLite file on
   your computer.
 - **On the public site** (`PROGRESS_STORE=browser`), it is in your own browser, in
-  IndexedDB. The server stores none of it, so a restart loses nothing and nobody
-  else can see or change it. It doesn't follow you to another browser or device.
+  IndexedDB. The page sends the server your games' mistake counts and habits, or
+  the card you answer, to be worked out, but the server stores none of it. So a
+  restart loses nothing, and other visitors can't see or change it (anyone who uses
+  the same browser profile can). It doesn't follow you to another browser or device.
 
 In the second case the Practice tab opens your due cards without a new report, and
 has a few more controls:

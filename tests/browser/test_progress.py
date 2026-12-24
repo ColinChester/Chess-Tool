@@ -559,6 +559,23 @@ def test_failed_answer_changes_nothing(visitor, failure):
     expect(page.locator("#deckNext")).to_have_text("Next card ›")
 
 
+def test_answer_that_never_comes_can_be_tried_again(visitor):
+    page = visitor.page
+    page.clock.install()
+    page.reload()
+    _alice(visitor)
+    _practice(page)
+    expect(page.locator("#deckCounter")).to_have_text("Card 1 / 2")
+    before = _stored(page)["cards"]
+    held = Held(page, "**/api/progress/answer")
+    _move(page, "f1b5")
+    held.wait(page)
+    page.clock.fast_forward("02:31")
+    expect(page.locator("#deckFeedback .warnnote")).to_contain_text("Couldn't get an answer")
+    expect(page.locator("#deckNext")).to_have_text("Skip this card ›")
+    assert _stored(page)["cards"] == before
+
+
 def test_failed_focus_request_keeps_the_games_and_cards(visitor):
     page = visitor.page
     page.route("**/api/progress/focus", lambda r: r.fulfill(
@@ -788,6 +805,14 @@ def test_bad_backups_change_nothing(visitor):
         page.locator("#progressStatus").evaluate("(e) => { e.textContent = ''; }")
     after = _stored(page)
     assert all(after[k] == before[k] for k in ("games", "cards", "habits"))
+
+
+def test_backup_from_the_future_blames_the_clock(visitor):
+    """A computer whose clock is far behind refuses its own backup; it says why."""
+    _practice(visitor.page)
+    for bad in ("future game", "future habit"):
+        assert "Is the date on this computer right?" in _restore(visitor.page, BAD_BACKUPS[bad])
+        visitor.page.locator("#progressStatus").evaluate("(e) => { e.textContent = ''; }")
 
 
 def test_oversized_backup_is_refused_before_it_is_read(visitor):

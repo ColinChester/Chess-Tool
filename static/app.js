@@ -1922,7 +1922,7 @@ const BrowserProgress = {
     return inStorage("readwrite", async (s) => {
       const changed = { games: 0, cards: 0, habits: 0 };
       const keyOf = (name, r) => JSON.stringify(STORES[name].map((f) => r[f]));
-      const merged = {};
+      const merged = {}, added = new Set();
       for (const name of Object.keys(STORES)) {
         const here = new Map((await idbResult(s[name].getAll())).map((r) => [keyOf(name, r), r]));
         for (const r of backup[name]) {
@@ -1931,6 +1931,7 @@ const BrowserProgress = {
           if (old && (name === "games" || r.updated_at <= old.updated_at)) continue;
           s[name].put(r);
           here.set(keyOf(name, r), r);
+          if (!old) added.add(r);
           changed[name]++;
         }
         merged[name] = [...here.values()];
@@ -1939,7 +1940,10 @@ const BrowserProgress = {
       for (const user of new Set(backup.habits.map((h) => h.username))) {
         merged.habits.filter((h) => h.username === user && h.status === "active")
           .sort((a, b) => compare(a.started_at, b.started_at) || compare(a.habit_key, b.habit_key))
-          .slice(1).forEach((h) => s.habits.delete([user, h.habit_key, h.started_at]));
+          .slice(1).forEach((h) => {
+            s.habits.delete([user, h.habit_key, h.started_at]);
+            if (added.has(h)) changed.habits--;      // it was never here
+          });
       }
       return changed;
     });
@@ -2326,15 +2330,18 @@ function bindProgressControls() {
   $("backupBtn").onclick = async () => {
     try {
       const backup = await Progress.exportBackup();
+      // Not SAVED_PLAYERS: another tab may have changed what is saved.
+      const names = [...new Set([...backup.games, ...backup.cards, ...backup.habits]
+        .map((r) => r.username))];
+      if (!names.length) { progressStatus("There is no saved progress to back up."); return; }
       const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
       const link = document.createElement("a");
       link.href = url;
       link.download = `chess-stats-backup-${new Date().toISOString().slice(0, 10)}.json`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      const n = SAVED_PLAYERS.length;
       progressStatus(`Backup downloaded. It holds the progress of ${
-        n === 1 ? SAVED_PLAYERS[0] : `all ${n} players saved here`}.`);
+        names.length === 1 ? names[0] : `all ${names.length} players saved here`}.`);
     } catch (e) {
       progressStatus("The backup couldn't be made. " + e.message, true);
     }

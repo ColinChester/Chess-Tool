@@ -180,8 +180,7 @@ class Held:
 # -- the lists this page shares with the server -------------------------------------------
 
 def test_page_knows_the_same_causes_and_levels_as_the_server(visitor):
-    assert visitor.page.evaluate("CAUSE_KEYS").sort() == list(CAUSES).sort()
-    assert set(visitor.page.evaluate("CAUSE_KEYS")) == set(CAUSES)
+    assert sorted(visitor.page.evaluate("CAUSE_KEYS")) == sorted(CAUSES)
     assert visitor.page.evaluate("TOP_LEVEL") == len(progress.SCHEDULE_DAYS) + 1
 
 
@@ -574,6 +573,11 @@ def test_answer_that_never_comes_can_be_tried_again(visitor):
     expect(page.locator("#deckFeedback .warnnote")).to_contain_text("Couldn't get an answer")
     expect(page.locator("#deckNext")).to_have_text("Skip this card ›")
     assert _stored(page)["cards"] == before
+    held.open = True
+    _move(page, "f1b5")
+    expect(page.locator("#deckFeedback")).to_contain_text("Solved")
+    expect(page.locator("#deckNext")).to_have_text("Next card ›")
+    assert _card(page, HUNG_ID)["level"] == 1
 
 
 def test_failed_focus_request_keeps_the_games_and_cards(visitor):
@@ -743,6 +747,32 @@ def test_restore_with_two_active_habits_keeps_the_one_started_first(visitor, fir
     _restore(page, _backup(habits=[there]))
     assert [(h["username"], h["habit_key"]) for h in _stored(page)["habits"]] == [
         ("alice", "missed_fork"), ("bob", "late_castle")]
+
+
+def test_restore_does_not_count_a_habit_it_drops(visitor):
+    page = visitor.page
+    _practice(page)
+    _restore(page, _backup(habits=[_bhabit("missed_fork", NOW - 9 * DAY)]))
+    page.locator("#progressStatus").evaluate("(e) => { e.textContent = ''; }")
+    later = _backup(habits=[_bhabit("hung_piece", NOW - 2 * DAY)])
+    assert _restore(page, later).startswith("Nothing to restore")
+    assert [h["habit_key"] for h in _stored(page)["habits"]] == ["missed_fork"]
+
+
+def test_backup_message_describes_the_file_not_an_old_list(visitor):
+    """Another tab clears or adds players after this one listed them."""
+    page, other = visitor.page, visitor.tab()
+    _practice(page)
+    _restore(page, _backup(cards=[_bcard(), _bcard(user="bob")]))
+    expect(page.locator("#backupBtn")).to_be_enabled()
+    other.evaluate("BrowserProgress.clear('alice')")
+    with page.expect_download():
+        page.locator("#backupBtn").click()
+    expect(page.locator("#progressStatus")).to_have_text(
+        "Backup downloaded. It holds the progress of bob.")
+    other.evaluate("BrowserProgress.clear('bob')")
+    page.locator("#backupBtn").click()
+    expect(page.locator("#progressStatus")).to_have_text("There is no saved progress to back up.")
 
 
 def _without(record, field):

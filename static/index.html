@@ -123,6 +123,9 @@
       <div id="practicePersonal"></div>
 
       <h3 class="sectionhead">Your mistakes <span class="hintsm">— positions from your own games; each comes back on a schedule until it sticks</span></h3>
+      <label id="playerPickRow" class="playerpick hidden">Player
+        <select id="playerPick"></select>
+      </label>
       <div id="deckCard" class="card drillcard">
         <div class="drillbar">
           <span id="deckCounter" class="drillcounter">Your deck</span>
@@ -146,6 +149,27 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- only when progress is kept in the browser (PROGRESS_STORE=browser) -->
+      <div id="progressBox" class="progressbox hidden">
+        <div id="progressProblem" class="warnnote hidden" role="alert"></div>
+        <p class="progressnote">Progress is saved in this browser only. Download a backup to keep it
+          safe. Some browsers, such as Safari, may delete it after 7 days without a visit.</p>
+        <div class="progressactions">
+          <button id="backupBtn" type="button" class="btn-ghost" disabled>Download backup</button>
+          <button id="restoreBtn" type="button" class="btn-ghost">Restore</button>
+          <input id="restoreFile" type="file" accept=".json,application/json" class="hidden" aria-label="Backup file" />
+          <button id="clearBtn" type="button" class="btn-ghost" aria-expanded="false" aria-controls="clearConfirm" disabled>Clear my progress</button>
+        </div>
+        <div id="clearConfirm" class="clearconfirm hidden" role="group" aria-labelledby="clearText">
+          <p id="clearText"></p>
+          <div class="progressactions">
+            <button id="clearYes" type="button" class="btn-ghost danger">Delete progress</button>
+            <button id="clearNo" type="button" class="btn-ghost" aria-describedby="clearText">Cancel</button>
+          </div>
+        </div>
+        <p id="progressStatus" class="progressstatus" role="status" tabindex="-1"></p>
       </div>
 
       <h3 class="sectionhead">Your game plan — fundamentals to follow</h3>

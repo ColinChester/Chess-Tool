@@ -618,6 +618,26 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .fbhead .tag.deckok { background: var(--good-soft); color: var(--good); }
 .fbhead .tag.deckmiss { background: var(--warn-soft); color: var(--warn); }
 #deckHint:disabled { opacity: .5; cursor: default; }
+.warnnote.unsaved { margin-bottom: 10px; }
+.focusnote { margin-bottom: 14px; }
+
+/* Progress kept in this browser: the player picker above the deck, and backup,
+   restore and clear below it. */
+.playerpick { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.playerpick.hidden { display: none; }
+.playerpick select { background: var(--panel2); color: var(--text); border: 1px solid var(--line-strong);
+  border-radius: 9px; padding: 9px 12px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%; }
+.progressbox { margin: 14px 2px 0; }
+.progressnote { margin: 12px 0; color: var(--muted); font-size: 13px; line-height: 1.6; max-width: 70ch; }
+.progressactions { display: flex; flex-wrap: wrap; gap: 8px; }
+.clearconfirm { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--bad); border-radius: 10px;
+  background: var(--bad-soft); }
+.clearconfirm p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.btn-ghost.danger { color: var(--bad); border-color: var(--bad); }
+.progressstatus { margin: 12px 0 0; font-size: 13px; line-height: 1.6; color: var(--text2); overflow-wrap: anywhere; }
+.progressstatus:empty { margin: 0; }
+.progressstatus:focus { outline: none; }
+.progressstatus.failed { color: var(--warn); }
 
 /* ===================== analysis board (sandbox) ===================== */
 .palette { display: flex; flex-wrap: wrap; gap: 6px; max-width: var(--bs); margin-top: 4px; }

@@ -54,7 +54,9 @@ started at, the rate since, and a status (*new*, *improving*, *steady*,
 *worse*). After 10+ games at 40% or less of your starting rate the habit
 **graduates** and the next one takes over. Progress notes only ever compare
 you with your own past, never with other players. See
-[`chessstats/profile.py`](chessstats/profile.py).
+[`chessstats/profile.py`](chessstats/profile.py). A server can also leave this
+profile to each visitor's browser, as the public site does: see
+[Where progress is saved](#where-progress-is-saved).
 
 ### Drill-down detail panels
 
@@ -121,6 +123,33 @@ look for, then the move). With Stockfish the move counts if it grades Good or
 better, otherwise it must be the engine's move. Solved cards come back after
 1, 3, 7, 14, 30 and 90 days and then retire; a miss resets the card and shows
 it again in ten minutes. Cards for your current focus habit come up first.
+
+### Where progress is saved
+
+Your progress is your analysed games, focus habits and mistake cards.
+
+- **Run locally** (`PROGRESS_STORE=server`, the default), it is in a SQLite file on
+  your computer.
+- **On the public site** (`PROGRESS_STORE=browser`), it is in your own browser, in
+  IndexedDB. The page sends the server your games' mistake counts and habits, or
+  the card you answer, to be worked out, but the server stores none of it. So a
+  restart loses nothing, and other visitors can't see or change it (anyone who uses
+  the same browser profile can). It doesn't follow you to another browser or device.
+
+In the second case the Practice tab opens your due cards without a new report, and
+has a few more controls:
+
+- a **Player** picker, when there is more than one player to choose from;
+- **Download backup** and **Restore**. The file (JSON) holds every player saved in
+  the browser. Restoring adds to what is there: for the same card or habit the later
+  copy wins, and if a player ends up with two active habits, the one started first
+  stays. A file that isn't a sound backup changes nothing;
+- **Clear my progress**, for the player shown, after a confirmation.
+
+Some browsers, such as Safari, may delete saved data after 7 days without a visit,
+so download a backup now and then. If the browser blocks storage or is full, reports
+and drills still work and the Practice tab says that progress can't be saved. A Deep
+report is saved when the page receives it; if you leave before then, run it again.
 
 ### Board — analysis sandbox
 
@@ -214,9 +243,10 @@ Fly.io, or a small VPS). The on-disk engine cache (`.cache/`) is ephemeral on
 such hosts and is simply recomputed after a restart. If Stockfish ever isn't
 present, the app still runs and disables the deep-analysis endpoints.
 
-The player profiles (focus habit history and the mistake deck) live in `.cache/profiles.sqlite3`
-too, and those can't be recomputed, so mount a volume over `.cache` to keep
-them across restarts and rebuilds:
+With the default `PROGRESS_STORE=server`, the player profiles (focus habit
+history and the mistake deck) live in `.cache/profiles.sqlite3` too, and those
+can't be recomputed, so mount a volume over `.cache` to keep them across restarts
+and rebuilds:
 
 ```bash
 docker run -p 8000:8000 -v chess-stats-cache:/app/.cache chess-stats
@@ -236,8 +266,11 @@ The free instance is small, so the Blueprint lowers the engine settings below
 for reviews and grading, 10 games pre-warmed, one bulk engine job at a time).
 It also sleeps after 15 minutes without
 visitors, so the first visit after a quiet spell waits about a minute, and it
-has no lasting disk: the engine cache and player profiles start fresh after
-every restart.
+has no lasting disk: the engine cache starts fresh after every restart. Players'
+progress is safe from that, because the Blueprint sets `PROGRESS_STORE=browser` and
+each visitor's browser keeps its own (see
+[Where progress is saved](#where-progress-is-saved)). To go back to profiles on the
+server, set it to `server`; what browsers have saved stays there.
 
 ### Configuration for public hosting
 
@@ -251,7 +284,7 @@ every restart.
 | `DEEP_QUEUE_PER_VISITOR` | `4` | How many of those may be waiting for the same visitor (at least 1). Visitors are told apart as for the rate limits, so set `RATE_LIMIT_TRUSTED_PROXIES` correctly. |
 | `WARM_QUEUE_MAX` | `4` | Pre-warming runs that may wait for a free slot; more are skipped. `0` pre-warms only when a slot is free. |
 | `PROFILE_DB` | `.cache/profiles.sqlite3` | SQLite file for player profiles (focus habit history, mistake deck). `off` disables profiles: nothing is stored. |
-| `PROGRESS_STORE` | `server` | Who keeps players' progress. `server` uses the `PROFILE_DB` file. `browser` is for public hosting: the server stores nothing about players, whatever `PROFILE_DB` says, the `/api/trainer/*` routes are off and the `/api/progress/*` routes are on. The page doesn't support `browser` yet, so it would show no focus habit or mistake deck. |
+| `PROGRESS_STORE` | `server` | Who keeps players' progress. `server` uses the `PROFILE_DB` file. `browser` is for public hosting: the server stores nothing about players, whatever `PROFILE_DB` says, the `/api/trainer/*` routes are off and the `/api/progress/*` routes are on. See [Where progress is saved](#where-progress-is-saved). |
 | `ENGINE_THREADS` | number of CPUs | Threads for the review/grading engine; bulk analysis runs one fewer single-threaded process. Lower it on a small host. |
 | `ENGINE_HASH_MB` / `ENGINE_BULK_HASH_MB` | `256` / `64` | Stockfish hash table size (MB) for the review/grading engine and for each bulk process. |
 | `ENGINE_DEPTH` / `REVIEW_DEPTH` | `12` / `14` | Search depth for report analysis and for move-by-move reviews and grading. |
@@ -331,7 +364,7 @@ answer is the card's stored engine move, it counts as correct without Stockfish.
 ### Progress kept in the browser
 
 With `PROGRESS_STORE=browser` the server applies the rules and the page keeps the
-records. The page can read the mode before any report has run, from
+records (`BrowserProgress` in [`static/app.js`](static/app.js)). The page can read the mode before any report has run, from
 `<meta name="progress-store" content="server">` (or `browser`) in its `<head>`.
 
 All times are Unix seconds. `CAUSE` is a key of `CAUSES` in

@@ -30,12 +30,12 @@ chess.com data. That leaves three things worth protecting, in this order:
 |---|---|
 | Escape outside text before it goes into `innerHTML` | `esc()` in `static/app.js`, `tests/test_frontend_escape.py` |
 | Check a backup fully before saving any of it | `static/app.js`, `tests/browser/test_progress.py` |
-| Check a position before Stockfish sees it; an impossible one can crash it | `position_error` in `chessstats/engine.py` |
+| Check a position before Stockfish sees it; an impossible one can crash it | `position_error` in `chessstats/positions.py` |
 | Give every API route a rate limit, and list new Stockfish routes as `engine` | `chessstats/ratelimit.py` |
 | Run bulk Stockfish work only through the shared queue | `chessstats/bulk.py` |
 | Cap the depth and time of every search | `MAX_DEPTH`, `ENGINE_SEARCH_TIMEOUT` |
-| Cap every cache, queue and request body | `app.py` |
-| With `PROGRESS_STORE=browser`, never store or log what `/api/progress/*` receives | `app.py`, `tests/test_progress.py` |
+| Cap every cache and queue, and the size of what `/api/progress/*` accepts | `app.py` |
+| With `PROGRESS_STORE=browser`, never store or log what `/api/progress/*` receives | `app.py`; `tests/test_progress.py` covers storing, but nothing tests logging |
 | Never commit secrets, real progress data or `.cache/` | `.gitignore`, `AGENTS.md` |
 
 Changing one of these needs a test, and a mention in the PR description.
@@ -58,7 +58,8 @@ Don't add code for these without asking first:
 
 Worth closing, but not urgent:
 
-- Chart.js loads from a CDN by exact version, without an integrity hash.
+- Chart.js loads from a CDN by exact version, without an integrity hash. The fonts'
+  stylesheet comes from Google, which can't be pinned that way.
 - The server sends no Content-Security-Policy, so escaping is the only defence against
   injected text.
 - The Docker container runs as root.

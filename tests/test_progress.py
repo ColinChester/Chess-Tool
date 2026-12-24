@@ -501,6 +501,25 @@ def test_answer_graded_by_stockfish(browser, client, monkeypatch, cls, correct):
     assert (d["level"], d["delay_seconds"]) == ((3, 7 * DAY) if correct else (0, 600))
 
 
+@pytest.mark.parametrize("cls", ["Inaccuracy", "Mistake", "Blunder"])
+def test_the_cards_own_move_is_never_wrong(browser, client, monkeypatch, cls):
+    """The card's move comes from a quicker search than the one that grades it,
+    so the two can disagree. The page tells the player "The move is Ng5", so
+    playing it has to count, and Stockfish's criticism of it isn't shown."""
+    calls = _engine(monkeypatch, cls=cls, comment="c", coach={"text": "t"})
+    d = client.post("/api/progress/answer", json=_answer("f3g5", level=2)).json()
+    assert calls == [(FEN, "f3g5")]
+    assert (d["correct"], d["graded_by"], d["level"]) == (True, "answer", 3)
+    assert not {"cls", "comment", "coach"} & set(d)
+
+
+def test_the_cards_own_move_keeps_stockfishs_praise(browser, client, monkeypatch):
+    _engine(monkeypatch, cls="Best", comment="Wins a pawn.", coach=None)
+    d = client.post("/api/progress/answer", json=_answer("f3g5")).json()
+    assert (d["correct"], d["graded_by"], d["cls"], d["comment"]) == (
+        True, "engine", "Best", "Wins a pawn.")
+
+
 def test_answer_promotes_to_a_queen(browser, client):
     fen = "8/P6k/8/8/8/8/7K/8 w - - 0 1"
     d = client.post("/api/progress/answer",

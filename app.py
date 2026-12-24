@@ -617,9 +617,9 @@ def _read_move(uci: str) -> chess.Move:
 
 def _grade_card(card: dict, uci: str) -> dict:
     """Grade a move for a mistake card (`fen`, `best_uci`, `best_san`, `what`):
-    the part of the reply that doesn't depend on its schedule. With Stockfish
-    the move counts if it's graded Good or better; without, it must be the
-    card's engine move. Raises 422 for an illegal move and 503 on a timeout."""
+    the part of the reply that doesn't depend on its schedule. The card's own
+    engine move always counts. With Stockfish so does any move graded Good or
+    better. Raises 422 for an illegal move and 503 on a timeout."""
     board = chess.Board(card["fen"])
     mv = _read_move(uci)
     if mv not in board.legal_moves and len(uci) == 4:
@@ -631,27 +631,32 @@ def _grade_card(card: dict, uci: str) -> dict:
 
     out = {"played_san": board.san(mv), "best_san": card["best_san"],
            "best_uci": card["best_uci"], "what": card["what"], "graded_by": "answer"}
+    is_answer = mv.uci() == card["best_uci"]
     analyzer = EngineAnalyzer.create()
     graded = analyzer.grade_move(card["fen"], mv.uci(),
                                  depth=_search_depth(None, REVIEW_DEPTH)) if analyzer else None
-    if graded and graded.get("timed_out") and mv.uci() != card["best_uci"]:
+    if graded and graded.get("timed_out") and not is_answer:
         # The move may well be good, so don't count it as a miss.
         raise HTTPException(status_code=503, detail=TIMEOUT_MESSAGE)
-    if graded and not graded.get("error"):
-        correct = graded["cls"] in GOOD_CLASSES
+    good = bool(graded) and graded.get("cls") in GOOD_CLASSES
+    # The card's move comes from the report's search, which is shallower than
+    # this one, so the two can disagree. The card told the player this move was
+    # the answer, so it counts, and this search's criticism of it is left out.
+    if graded and not graded.get("error") and (good or not is_answer):
+        correct = good
         out.update(cls=graded["cls"], comment=graded["comment"], coach=graded["coach"],
                    graded_by="engine")
     else:
-        correct = mv.uci() == card["best_uci"]
+        correct = is_answer
     out["correct"] = correct
     return out
 
 
 @app.post("/api/trainer/answer")
 def trainer_answer(body: TrainerAnswer):
-    """Grade a move for one trainer card and reschedule it. With Stockfish the
-    move counts if it's graded Good or better; without, it must be the engine
-    move stored with the card."""
+    """Grade a move for one trainer card and reschedule it. The engine move
+    stored with the card always counts. With Stockfish so does any move graded
+    Good or better."""
     if not player_profile.enabled():
         raise HTTPException(status_code=503, detail="Player profiles are turned off on this server.")
     uname = _profile_user(body.username)

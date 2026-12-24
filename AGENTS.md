@@ -21,6 +21,9 @@ Setup: follow "Setup & run" in `README.md`. Then:
   `page.set_default_timeout(5000)`, because the default wait is 30 seconds. The
   fake clock keeps running after `page.clock.install()`; add
   `page.clock.pause_at()` when a test counts timer ticks.
+- Check the real app end to end, with Stockfish and a browser: follow
+  `.claude/skills/verify/SKILL.md`. Every agent can use it, not only Claude. Run it
+  before marking a PR ready if the PR touches `app.py`, `chessstats/` or `static/`.
 - Check the frontend's syntax: `node --check static/app.js`
 - To reuse a long command, wrap it in a function: `t() { uv run ... "$@"; }`.
   The shell is zsh, which runs an unquoted `$CMD` as one word, so a command
@@ -63,6 +66,9 @@ Python 3.11 is the version used by CI and the Docker image.
   once the other agent's review is back and every finding is fixed or rejected
   with a reason. Merge, or recommend merging, only PRs that are ready. The user
   can waive the review.
+- If you find a bug you aren't going to fix in this PR, file it with `gh issue create`
+  and tell the user. Search the open issues first. A bug that is only mentioned in a
+  chat gets lost.
 - This repo is public. Never commit secrets, `.cache/`, or local agent settings
   such as `.claude/settings.json`.
 - Keep a PR to one topic. Run the full test suite on its final commit and report

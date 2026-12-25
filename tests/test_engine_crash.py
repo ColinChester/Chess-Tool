@@ -1,7 +1,8 @@
 """A Stockfish that dies while grading a mistake card says nothing about the
 move, so the answer must not count as a miss.
 
-No Stockfish: a small UCI script starts normally and exits when asked to search.
+No Stockfish: a small UCI script exits when it is given its settings, or when
+asked to search.
 """
 from __future__ import annotations
 
@@ -19,18 +20,19 @@ CRASHING_UCI = """#!{python}
 import os, sys
 for line in sys.stdin:
     if line.strip() == "uci":
-        print("id name Fake\\nuciok", flush=True)
+        print("id name Fake\\noption name Threads type spin default 1 min 1 max 1024\\n"
+              "option name Hash type spin default 16 min 1 max 65536\\nuciok", flush=True)
     elif line.strip() == "isready":
         print("readyok", flush=True)
-    elif line.startswith("go"):
+    elif line.startswith({crash_on!r}):
         os._exit(1)
 """
 
 
-@pytest.fixture
-def client(monkeypatch, tmp_path):
+@pytest.fixture(params=["setoption", "go"])
+def client(request, monkeypatch, tmp_path):
     path = tmp_path / "engine"
-    path.write_text(CRASHING_UCI.format(python=sys.executable))
+    path.write_text(CRASHING_UCI.format(python=sys.executable, crash_on=request.param))
     path.chmod(0o755)
     monkeypatch.setattr(engine, "_SHARED_ENGINE", None)
     monkeypatch.setattr(engine, "_SHARED_CLOSED", False)

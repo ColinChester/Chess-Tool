@@ -1,15 +1,17 @@
 """Parse a chess.com game (PGN + metadata) into a structured form.
 
-We rely on python-chess for robust PGN handling and pull out the per-move
-clock annotations ([%clk h:mm:ss]) that chess.com embeds, which power the
-time-management analysis.
+We pull out the moves and the per-move clock annotations ([%clk h:mm:ss]) that
+chess.com embeds, which power the time-management analysis. python-chess plays
+through every move to read a PGN, which used to be nearly all the work of a
+report. A PGN laid out exactly as chess.com writes them is read as plain text
+instead (`_read_plain`), and python-chess reads anything else.
 """
 from __future__ import annotations
 
 import io
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 import chess
 import chess.pgn
@@ -136,13 +138,117 @@ def _opening_name(game: dict) -> str:
     return " ".join(words).strip()
 
 
+class _Record(NamedTuple):
+    """What a report needs from the PGN itself."""
+    eco: str
+    termination: str
+    moves: List[Tuple[str, Optional[float]]]    # (SAN, clock after the move)
+    final_fen: str
+    white_first: bool = True
+
+
+_HEADER_RE = re.compile(r'\[([A-Za-z0-9]\w*) "([^"\\\r]*)"\]', re.ASCII)
+# Headers of a game that doesn't start from the usual position, or isn't chess.
+_SPECIAL_HEADERS = {"SetUp", "FEN", "Variant"}
+# One move as chess.com writes it: `12... Nxf6+ {[%clk 0:02:58.5]} `.
+_PLAIN_MOVE_RE = re.compile(
+    r"(\d{1,4})(\.\.\.|\.) "
+    r"([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?"
+    r"|(?:[a-h]x)?[a-h](?:[2-7]|[18]=[QRBN])[+#]?"
+    r"|O-O(?:-O)?[+#]?) "
+    r"(?:\{\[%clk (\d{1,5}):(\d{2}):(\d{1,2}(?:\.\d{1,3})?)\]\} )?", re.ASCII)
+_RESULTS = {"1-0", "0-1", "1/2-1/2"}
+# The two move counters are missing from games finished before about January 2025.
+_FEN_RE = re.compile(r"(?!\S*\d\d)((?:[pnbrqkPNBRQK1-8]+/){7}[pnbrqkPNBRQK1-8]+) ([wb]) "
+                     r"(-|[KQkq]+) -(?: \d{1,4} (\d{1,4}))?", re.ASCII)
+
+
+def _read_plain(game: dict) -> Optional[_Record]:
+    """Read the PGN as text, or None if anything about it is unusual.
+
+    The moves aren't replayed, so nothing here proves they are legal. As a check,
+    the final position chess.com sends with the game must fit them: whose turn it
+    is, the move number, one piece gone per capture, and the castling rights that
+    are left. Stockfish's code replays every move itself, so an illegal one never
+    reaches the engine.
+
+    A final position with an en passant square is left to python-chess, which
+    keeps the square only if the capture is legal."""
+    pgn_text, fen = game["pgn"], game.get("fen")
+    if not isinstance(pgn_text, str) or not isinstance(fen, str):
+        return None
+    if game.get("initial_setup") not in (None, "", chess.STARTING_FEN):
+        return None
+    head, blank, body = pgn_text.partition("\n\n")
+    position = _FEN_RE.fullmatch(fen)
+    if not blank or position is None:
+        return None
+
+    headers: Dict[str, str] = {}
+    for line in head.split("\n"):
+        header = _HEADER_RE.fullmatch(line)
+        if header is None or header[1] in headers or header[1] in _SPECIAL_HEADERS:
+            return None
+        headers[header[1]] = header[2]
+
+    moves: List[Tuple[str, Optional[float]]] = []
+    at = captures = quiet = 0       # quiet: plies since a capture or pawn move
+    kings_moved = set()             # 0 for White, 1 for Black
+    while (m := _PLAIN_MOVE_RE.match(body, at)) is not None:
+        number, dots, san, h, mm, ss = m.groups()
+        ply = len(moves)
+        if int(number) != ply // 2 + 1 or dots != ("..." if ply % 2 else "."):
+            return None
+        captures += "x" in san
+        quiet = 0 if "x" in san or san[0] in "abcdefgh" else quiet + 1
+        if san[0] in "KO":
+            kings_moved.add(ply % 2)
+        moves.append((san, None if h is None else int(h) * 3600 + int(mm) * 60 + float(ss)))
+        at = m.end()
+    if not moves or body[at:].rstrip("\n") not in _RESULTS:
+        return None
+
+    placement, turn, castling, move_number = position.groups()
+    next_number = len(moves) // 2 + 1
+    if (turn != "wb"[len(moves) % 2] or int(move_number or next_number) != next_number
+            or sum(c.isalpha() for c in placement) != 32 - captures):
+        return None
+    ranks = placement.split("/")
+    if any(sum(int(c) if c.isdigit() else 1 for c in rank) != 8 for rank in ranks):
+        return None
+    # A right lasts until its king moves, or its rook leaves the corner or is
+    # taken there. Older games from chess.com can still list it after that.
+    rights = "".join(right for right, side, corner, piece in (
+        ("K", 0, "h1", ranks[7][-1]), ("Q", 0, "a1", ranks[7][0]),
+        ("k", 1, "h8", ranks[0][-1]), ("q", 1, "a8", ranks[0][0]))
+        if side not in kings_moved and corner not in body and piece == "Rr"[side])
+    if castling != (rights or "-"):
+        return None
+    return _Record(headers.get("ECO", ""), headers.get("Termination", ""), moves,
+                   f"{placement} {turn} {castling} - {quiet} {next_number}")
+
+
+def _read_with_python_chess(pgn_text: str) -> Optional[_Record]:
+    """Read any PGN, replaying its main line."""
+    node = chess.pgn.read_game(io.StringIO(pgn_text))
+    if node is None:
+        return None
+    board = node.board()
+    moves = []
+    for nd in node.mainline():
+        moves.append((board.san(nd.move), _clk_to_seconds(nd.comment)))
+        board.push(nd.move)
+    return _Record(node.headers.get("ECO", ""), node.headers.get("Termination", ""),
+                   moves, board.fen(), node.board().turn == chess.WHITE)
+
+
 def parse_game(game: dict, username: str) -> Optional[ParsedGame]:
     """Convert a raw chess.com game dict into a ParsedGame from `username`'s view."""
     pgn_text = game.get("pgn")
     if not pgn_text:
         return None
-    node = chess.pgn.read_game(io.StringIO(pgn_text))
-    if node is None:
+    record = _read_plain(game) or _read_with_python_chess(pgn_text)
+    if record is None:
         return None
 
     uname = username.lower()
@@ -180,9 +286,8 @@ def parse_game(game: dict, username: str) -> Optional[ParsedGame]:
         else:
             pg.user_accuracy, pg.opp_accuracy = acc.get("black"), acc.get("white")
 
-    headers = node.headers
-    pg.eco = headers.get("ECO", "")
-    pg.termination = headers.get("Termination", "")
+    pg.eco = record.eco
+    pg.termination = record.termination
 
     # Result from the user's perspective.
     res = me.get("result", "")
@@ -195,16 +300,11 @@ def parse_game(game: dict, username: str) -> Optional[ParsedGame]:
         pg.user_result = "draw"
     pg.lost_on_time = (res == "timeout")
 
-    # Walk the mainline, tracking clocks and time spent per move.
+    # Track the clocks to work out the time spent per move.
     base_clock = float(base) if base else None
     prev_clock = {chess.WHITE: base_clock, chess.BLACK: base_clock}
-    board = node.board()
-    ply = 0
-    for nd in node.mainline():
-        move = nd.move
-        color = board.turn
-        san = board.san(move)
-        clock = _clk_to_seconds(nd.comment)
+    for i, (san, clock) in enumerate(record.moves):
+        color = record.white_first == (i % 2 == 0)
         spent = None
         if clock is not None and prev_clock[color] is not None:
             # time spent = previous clock - current clock + increment gained
@@ -213,10 +313,8 @@ def parse_game(game: dict, username: str) -> Optional[ParsedGame]:
                 spent = None
         if clock is not None:
             prev_clock[color] = clock
-        ply += 1
-        pg.moves.append(MoveInfo(ply=ply, color=color, san=san, clock=clock, spent=spent))
-        board.push(move)
+        pg.moves.append(MoveInfo(ply=i + 1, color=color, san=san, clock=clock, spent=spent))
 
-    pg.total_plies = ply
-    pg.final_fen = board.fen()
+    pg.total_plies = len(pg.moves)
+    pg.final_fen = record.final_fen
     return pg

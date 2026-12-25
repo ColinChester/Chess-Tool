@@ -18,6 +18,7 @@ import argparse
 import os
 import random
 import re
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -108,8 +109,10 @@ class App:
     """The real app in its own process, using only `folder`."""
 
     def __init__(self, folder: Path, mode: str):
-        from tests.browser.conftest import _free_port
-        self.port, self.folder = _free_port(), folder
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]      # kept when the app restarts
+        self.folder = folder
         self.url, self.db = f"http://127.0.0.1:{self.port}", folder / "profiles.sqlite3"
         self.log, self.proc = folder / "server.log", None
         # The live site's engine settings, read from render.yaml.

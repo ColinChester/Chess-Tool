@@ -124,7 +124,7 @@ def api(monkeypatch):
         def stats(self, username):
             return {}
 
-        def recent_games(self, username, limit=60, time_classes=None):
+        def recent_games(self, username, limit=60, time_classes=None, until_uuid=None):
             return [raw_game(white=username, uuid=f"{username}-{i}") for i in range(5)]
 
     monkeypatch.setattr(app_module, "client", FakeClient())

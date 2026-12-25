@@ -398,7 +398,7 @@ def select_key_moments(moves: List[dict], focus_cause: Optional[str] = None,
 
 
 def _is_endgame_board(board: chess.Board) -> bool:
-    """Queens off, or <= ~13 points of non-pawn material per the usual rule."""
+    """<= 16 points of non-pawn material, or queens off and <= 24 points."""
     pieces = board.piece_map().values()
     nonpawn = sum(
         {chess.QUEEN: 9, chess.ROOK: 5, chess.BISHOP: 3, chess.KNIGHT: 3}.get(p.piece_type, 0)
@@ -487,7 +487,7 @@ class EngineAnalyzer:
     gave_up = False
 
     def __init__(self, path: str, depth: int = 12, max_games: int = 30):
-        import chess.engine  # lazy so the package imports without the binary
+        import chess.engine
         self.path = path
         self.depth = depth
         self.max_games = max_games

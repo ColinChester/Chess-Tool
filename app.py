@@ -464,9 +464,8 @@ def engine_status(username: str = Query(..., min_length=1)):
     "running", "queued", or "idle" (nothing is going to happen: the run was
     skipped, interrupted or failed, or the user is unknown).
 
-    The page shows "Analyzing games in the background" whenever `available` is
-    true and games are missing, so `available` is only true when there is
-    progress to show: "running" or "ready"."""
+    The page reads `state` and shows progress only for "ready" or "running"
+    (with games loaded); `available` stays true only for those two states."""
     uname = username.strip().lstrip("@").lower()
     entry = _GAMES.get(uname)
     analyzer = EngineAnalyzer.create(depth=ENGINE_DEPTH, max_games=WARM_THRESHOLD)
@@ -708,8 +707,8 @@ def trainer_answer(raw: bytes = Depends(_trainer_body)):
     out = _grade_card(card, body.uci)
     now = time.time()
     updated = player_profile.answer_card(uname, body.card_id, out["correct"], now=now)
-    due = updated["due_at"] if updated else None
-    out.update(level=updated["level"] if updated else None,
+    due = updated["due_at"]
+    out.update(level=updated["level"],
                retired=due is None,
                next_due_days=None if due is None else round((due - now) / 86400, 3))
     return out
@@ -793,14 +792,10 @@ class ProgressAnswer(_Record):
     uci: str = Field(..., pattern=UCI_RE)
 
 
-@app.post("/api/progress/answer")
-def progress_answer(raw: bytes = Depends(_limited_body)):
-    """Grade a move for one mistake card the page sent, and say when the card
-    comes back. The reply is /api/trainer/answer's plus `delay_seconds`."""
-    body = _parse_body(ProgressAnswer, raw)
-    card = body.card.model_dump()
+def _playable_board(fen: str) -> chess.Board:
+    """Parse `fen` and ensure it is a legal, unfinished position."""
     try:
-        board = chess.Board(card["fen"])
+        board = chess.Board(fen)
     except ValueError:
         raise HTTPException(status_code=422, detail="Could not read that position.")
     reason = _fen_error(board)
@@ -808,6 +803,16 @@ def progress_answer(raw: bytes = Depends(_limited_body)):
         raise HTTPException(status_code=422, detail=reason)
     if board.is_game_over():
         raise HTTPException(status_code=409, detail="The game is already over.")
+    return board
+
+
+@app.post("/api/progress/answer")
+def progress_answer(raw: bytes = Depends(_limited_body)):
+    """Grade a move for one mistake card the page sent, and say when the card
+    comes back. The reply is /api/trainer/answer's plus `delay_seconds`."""
+    body = _parse_body(ProgressAnswer, raw)
+    card = body.card.model_dump()
+    board = _playable_board(card["fen"])
     best = _read_move(card["best_uci"])
     if best not in board.legal_moves:
         raise HTTPException(status_code=422, detail="That card's best move isn't legal.")
@@ -876,15 +881,7 @@ def board_move(
 ):
     """Play a move on the sandbox board: apply it server-side (so castling,
     en passant and promotion stay correct) and have Stockfish grade it."""
-    try:
-        board = chess.Board(fen)
-    except Exception:
-        raise HTTPException(status_code=422, detail="Could not read that position.")
-    reason = _fen_error(board)
-    if reason:
-        raise HTTPException(status_code=422, detail=reason)
-    if board.is_game_over():
-        raise HTTPException(status_code=409, detail="The game is already over.")
+    board = _playable_board(fen)
 
     try:
         mv = chess.Move.from_uci(move)
@@ -945,7 +942,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 if __name__ == "__main__":
     import uvicorn
 
-    # Bind to all interfaces inside a container; hosts inject the port via $PORT.
+    # Default to localhost; container images set HOST=0.0.0.0 and hosts inject $PORT.
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8000"))
     uvicorn.run("app:app", host=host, port=port, reload=False)

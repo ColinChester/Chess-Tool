@@ -18,15 +18,14 @@ BASE = "https://api.chess.com/pub"
 log = logging.getLogger(__name__)
 
 
-def user_agent(contact: Optional[str] = None) -> str:
+def user_agent() -> str:
     """User-Agent for chess.com requests.
 
     chess.com asks API consumers to send a descriptive User-Agent with a way to
     reach them if a script misbehaves; a generic UA can get throttled or
     blocked. Set CHESSCOM_CONTACT (an email address or URL) to include yours.
     """
-    if contact is None:
-        contact = os.environ.get("CHESSCOM_CONTACT", "").strip()
+    contact = os.environ.get("CHESSCOM_CONTACT", "").strip()
     ua = f"chess-stats/{__version__}"
     if contact:
         return f"{ua} (contact: {contact})"
@@ -52,13 +51,13 @@ RETRY_PAUSE = 2.0
 
 
 class ChessComClient:
-    def __init__(self, timeout: Any = (CONNECT_TIMEOUT, READ_TIMEOUT)):
+    def __init__(self):
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": user_agent(),
             "Accept": "application/json",
         })
-        self.timeout = timeout
+        self.timeout = (CONNECT_TIMEOUT, READ_TIMEOUT)
 
     # -- low level ---------------------------------------------------------
     def _get(self, url: str) -> Dict[str, Any]:

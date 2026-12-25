@@ -13,6 +13,3 @@ venv/
 
 # macOS
 .DS_Store
-
-# Browser-test screenshots (regenerated locally)
-tests/screenshots/

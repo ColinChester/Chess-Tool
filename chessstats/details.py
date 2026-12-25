@@ -12,6 +12,7 @@ present they set `engine_required: true` so the UI can prompt for a deep pass.
 """
 from __future__ import annotations
 
+import logging
 import statistics
 from collections import defaultdict
 from typing import Dict, List, Optional
@@ -20,6 +21,8 @@ import chess
 
 from .motifs import summarize_causes
 from .pgn import ParsedGame
+
+log = logging.getLogger(__name__)
 
 # Centipawn thresholds for "advantage / disadvantage" buckets (in cp).
 ADV_BUCKETS = [150, 200, 300, 400]      # 1.5, 2, 3, 4 pawns
@@ -565,7 +568,7 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
 # --------------------------------------------------------------------------
 def time_detail(games: List[ParsedGame]) -> Dict:
     timed = [g for g in games if g.has_live_clock]
-    # Average time spent by phase (thirds of the game) as % of moves.
+    # Average seconds spent per move by phase (thirds of the user's moves).
     phase_spent = {"opening": [], "middlegame": [], "endgame": []}
     flagged = 0
     for g in timed:
@@ -968,6 +971,7 @@ def enrich_tips(tips: List[Dict], skills: List[Dict], overall: Dict, details: Di
         try:
             rationale, steps = gen(t, sk, overall, details) if gen else ([], [])
         except Exception:
+            log.exception("Tip generator failed for %r", t.get("key"))
             rationale, steps = [], []
         t["rationale"] = rationale or [t.get("text", "")]
         t["steps"] = steps or ["Use the Game Review on a recent game to see concrete examples "

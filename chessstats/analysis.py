@@ -6,11 +6,11 @@ stats and personalized tips.
 
 Important honesty note: without a chess engine we cannot measure true move
 quality. These scores are *heuristics* derived from results, chess.com's own
-post-game accuracy figures, clock usage, and game phase. The architecture
-exposes an optional `engine` hook (see chessstats/engine.py) so a Stockfish
-pass can refine the tactics/advantage/resourcefulness scores later — that is
-the "hybrid" design. Each skill reports a `confidence` flag so the UI can show
-which numbers are solid (time) vs. estimated (tactics without an engine).
+post-game accuracy figures, clock usage, and game phase. When Stockfish evals
+are passed to `analyze()`, they replace the heuristics for openings, tactics,
+endgames, advantage capitalization, and resourcefulness. Each skill reports a
+`confidence` flag so the UI can show which numbers are solid (time, or engine-
+backed) vs. estimated (heuristics without an engine).
 """
 from __future__ import annotations
 

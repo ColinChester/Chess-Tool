@@ -16,5 +16,9 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements-dev.txt
-      - run: playwright install --with-deps chromium
-      - run: pytest -q
+      # No --with-deps: the runner image already has the libraries Chromium needs,
+      # and downloading fonts with apt sometimes took minutes. The tests run
+      # headless, so the full browser isn't needed either.
+      - run: playwright install --only-shell chromium
+      # One worker per core. Each starts its own app server and browser.
+      - run: pytest -q -n auto --dist worksteal

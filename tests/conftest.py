@@ -11,12 +11,20 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from chessstats import engine  # noqa: E402
+from chessstats.cache import BoundedTTLCache  # noqa: E402
 from chessstats.engine import EngineAnalyzer  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def no_engine(monkeypatch):
     monkeypatch.setattr(EngineAnalyzer, "create", classmethod(lambda cls, *a, **k: None))
+
+
+@pytest.fixture(autouse=True)
+def no_remembered_reviews(monkeypatch):
+    """The tests review the same few games with different fake engines."""
+    monkeypatch.setattr(engine, "_REVIEW_EVALS", BoundedTTLCache(100, ttl=1800))
 
 
 @pytest.fixture(autouse=True)

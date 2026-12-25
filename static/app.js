@@ -13,7 +13,7 @@ const COLORS = {
   track: "#1f2430", text: "#eef1f6",
 };
 
-if (window.Chart) {
+function setChartDefaults() {
   Chart.defaults.font.family = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   Chart.defaults.font.size = 12;
   Chart.defaults.color = COLORS.muted;
@@ -387,15 +387,48 @@ function hideChart(canvas, note = "") {
   el.classList.toggle("hidden", !note);
 }
 
-// Draw a chart, or say it's missing when Chart.js (an outside script) didn't load.
+// Chart.js is an outside script that may arrive after the first report, or never.
+let chartState = "loading";          // then "ready" or "failed"
+const WAITING_CHARTS = new Map();    // canvas -> stand-in for the chart to draw there
+
+// Draw a chart, now or when Chart.js arrives, or say it's missing.
 function makeChart(canvas, config) {
-  if (!window.Chart) {
+  if (chartState === "ready") {
+    hideChart(canvas);              // clears an earlier note
+    canvas.style.display = "";
+    return new Chart(canvas, config);
+  }
+  if (chartState === "failed") {
     hideChart(canvas, "Chart unavailable: the chart library didn't load.");
     return null;
   }
-  hideChart(canvas);              // clears an earlier note
-  canvas.style.display = "";
-  return new Chart(canvas, config);
+  hideChart(canvas, "Loading chart…");
+  const waiting = {
+    config, chart: null,
+    destroy() {
+      if (waiting.chart) waiting.chart.destroy();
+      else if (WAITING_CHARTS.get(canvas) === waiting) WAITING_CHARTS.delete(canvas);
+    },
+  };
+  WAITING_CHARTS.set(canvas, waiting);
+  return waiting;
+}
+
+function loadOutsideFiles() {
+  const fonts = document.createElement("link");
+  fonts.rel = "stylesheet";
+  fonts.href = $("fonts").href;
+  document.head.appendChild(fonts);
+
+  const script = document.createElement("script");
+  script.onload = script.onerror = () => {
+    chartState = window.Chart ? "ready" : "failed";
+    if (window.Chart) setChartDefaults();
+    WAITING_CHARTS.forEach((w, canvas) => { w.chart = makeChart(canvas, w.config); });
+    WAITING_CHARTS.clear();
+  };
+  script.src = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js";
+  document.head.appendChild(script);
 }
 
 function drawGauge(score) {
@@ -830,7 +863,9 @@ function startStatusPolling() {
 function showWarmProgress(s, phase) {
   const badge = $("warmbadge");
   // No progress to show for a queued run, or if the server has dropped the games.
-  const visible = phase === "ready" || (phase === "active" && s.state !== "queued" && s.total > 0);
+  // A Deep report already has what "ready" offers.
+  const visible = (phase === "ready" && !LAST_REPORT.engine_used)
+    || (phase === "active" && s.state !== "queued" && s.total > 0);
   badge.classList.toggle("hidden", !visible);
   if (!visible) return;
   badge.innerHTML = phase === "ready"
@@ -897,7 +932,8 @@ function initBoardTools() {
 
 // Draw `map` ({square: FEN letter}) into `el`.
 // o: flip, sel (square), last ({from,to}), onSquare(sq), onDrop(from,to),
-//    canDrag(sq), fen (enables legal-move hints and the check marker).
+//    canDrag(sq), fen (asks the server for legal-move hints and the check marker),
+//    check (square of the king in check, when already known).
 function drawBoard(el, map, o = {}) {
   const flip = !!o.flip;
   const last = o.last || {};
@@ -912,6 +948,7 @@ function drawBoard(el, map, o = {}) {
       let cls = `sq ${dark ? "dark" : "light"}`;
       if (name === last.from || name === last.to) cls += " lm";
       if (name === o.sel) cls += " psel";
+      if (name === o.check) cls += " chk";
       if (ch) cls += " occ";
       let inner = "";
       if (dc === 0) inner += `<span class="co rk">${rank}</span>`;
@@ -944,9 +981,12 @@ function legalFor(fen) {
   if (!LEGAL_CACHE.has(fen)) {
     if (LEGAL_CACHE.size > 200) LEGAL_CACHE.clear();
     const p = fetch("/api/board/legal?fen=" + encodeURIComponent(fen))
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then((d) => { p.value = d; return d; })
-      .catch(() => { LEGAL_CACHE.delete(fen); return null; });
+      .catch(() => {     // forget it, so the next draw asks again
+        if (LEGAL_CACHE.get(fen) === p) LEGAL_CACHE.delete(fen);
+        return null;
+      });
     LEGAL_CACHE.set(fen, p);
   }
   return LEGAL_CACHE.get(fen);
@@ -1136,11 +1176,22 @@ let REVIEW_BLACK = false;
 const reviewFlip = () => REVIEW_BLACK !== BOARD_FLIP.board;
 let REVIEW_VIEW = null;   // what the review board shows now: {fen, hl, arrows}
 
+// The square of the king in check, if `san` (the move that led to `fen`) gave check.
+function checkedKing(fen, san) {
+  if (!/[+#]$/.test(san || "")) return null;
+  const king = fen.split(" ")[1] === "w" ? "K" : "k", map = fenPieces(fen);
+  return Object.keys(map).find((sq) => map[sq] === king);
+}
+
+// hl: the move that led to `fen`, {from, to, san}. Only a board that can be
+// played on needs the legal moves, so stepping through a review asks for nothing.
 function fenToBoard(fen, hl) {
   REVIEW_VIEW = { fen, hl, arrows: [] };
   const retry = RETRY && !RETRY.done;
   drawBoard($("board"), fenPieces(fen), {
-    flip: reviewFlip(), last: hl, fen,
+    flip: reviewFlip(), last: hl,
+    fen: retry ? fen : null,
+    check: hl && checkedKing(fen, hl.san),
     sel: retry ? RETRY.sel : null,
     onSquare: retry ? retrySquareClick : null,
     canDrag: retry ? retryOwn : null,
@@ -1207,17 +1258,15 @@ function gotoPly(ply) {
   document.querySelectorAll("#keymoments .km").forEach((el) => el.classList.remove("on"));
   REVIEW_PLY = Math.max(0, Math.min(REVIEW.moves.length, ply));
   const moves = REVIEW.moves;
-  let fen, evalCp, hl = null, m = null;
+  let fen, evalCp, m = null;
   if (REVIEW_PLY === 0) {
     fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     evalCp = REVIEW.initial_eval;
   } else {
     m = moves[REVIEW_PLY - 1];
     fen = m.fen; evalCp = m.eval;
-    const uci = m.uci;
-    hl = { from: uci.slice(0, 2), to: uci.slice(2, 4) };
   }
-  fenToBoard(fen, hl);
+  fenToBoard(fen, prevMoveHl(REVIEW_PLY));
   // Suggestion arrow: the engine's best move, when it differs from what was played.
   const arrows = [];
   if (m && m.best_uci && m.best_uci !== m.uci) {
@@ -1363,7 +1412,7 @@ function showMoment(i) {
 // Highlight for the move that led to ply `ply` (1-based), or null at the start.
 function prevMoveHl(ply) {
   const m = REVIEW && ply > 0 ? REVIEW.moves[ply - 1] : null;
-  return m ? { from: m.uci.slice(0, 2), to: m.uci.slice(2, 4) } : null;
+  return m ? { from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), san: m.san } : null;
 }
 
 function retryOwn(s) {
@@ -1425,7 +1474,7 @@ function previewLine(idx) {
   const fens = m && m.best_line_fens, ucis = m && m.best_line_uci;
   if (!fens || !fens.length) return;
   idx = Math.max(0, Math.min(fens.length - 1, idx));
-  fenToBoard(fens[idx], null);
+  fenToBoard(fens[idx], { san: m.best_line[idx] });
   const u = ucis[idx];
   drawArrows([{ from: u.slice(0, 2), to: u.slice(2, 4), color: "#6ea8df" }]);
   document.querySelectorAll("#engineLine .lnmv").forEach((el) =>
@@ -2785,6 +2834,7 @@ function bindSandbox() {
 }
 
 initBoardTools();
+loadOutsideFiles();
 
 // Allow ?u=username deep links.
 const pre = new URLSearchParams(location.search).get("u");

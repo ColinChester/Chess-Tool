@@ -26,19 +26,6 @@ def both_sides():
     return parse_game(g, "alice"), parse_game(g, "bob")
 
 
-def test_same_game_different_player_gets_its_own_cache_entry(analyzer):
-    white, black = both_sides()
-    assert white.uuid == black.uuid
-    assert white.user_color == chess.WHITE and black.user_color == chess.BLACK
-    assert analyzer._cache_path(white) != analyzer._cache_path(black)
-
-
-def test_same_player_still_hits_the_cache(analyzer):
-    first, _ = both_sides()
-    again, _ = both_sides()
-    assert analyzer._cache_path(first) == analyzer._cache_path(again)
-
-
 def test_analyze_does_not_return_the_opponents_cached_eval(analyzer, monkeypatch):
     white, black = both_sides()
     evaluated = []

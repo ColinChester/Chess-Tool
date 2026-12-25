@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Tuple
 
 import chess
 
-from .motifs import NAME, SIDE, VALUE, _material as _material_for, fork_targets, is_hanging, line_swing
+from .motifs import NAME, SIDE, VALUE, _join, _material as _material_for, _san, fork_targets, is_hanging, line_swing
 
 # Display labels, in the order ideas are reported when a move has several.
 LABELS: Dict[str, str] = {
@@ -93,32 +93,18 @@ class _Names:
         p = board.piece_at(sq)
         return f"{self.owner(p.color)} {NAME[p.piece_type]} on {chess.square_name(sq)}"
 
-    def side(self, color: bool, cap: bool = False) -> str:
+    def side(self, color: bool) -> str:
         if self.pov is None:
             return SIDE[color]
-        s = "you" if color == self.pov else "your opponent"
-        return s[0].upper() + s[1:] if cap else s
+        return "you" if color == self.pov else "your opponent"
 
     def verb(self, color: bool, plural: str, singular: str) -> str:
         """Pick 'are'/'is' style agreement for side(color)."""
         return plural if (self.pov is not None and color == self.pov) else singular
 
 
-def _join(items: List[str]) -> str:
-    if len(items) == 1:
-        return items[0]
-    return ", ".join(items[:-1]) + " and " + items[-1]
-
-
 def _idea(key: str, text: str, **facts) -> dict:
     return {"key": key, "label": LABELS[key], "text": text, "facts": facts}
-
-
-def _san(board: chess.Board, mv: chess.Move) -> Optional[str]:
-    try:
-        return board.san(mv)
-    except Exception:
-        return None
 
 
 def format_line(board: chess.Board, line: List[chess.Move], max_plies: int = 6) -> Tuple[str, chess.Board]:
@@ -519,7 +505,7 @@ def explain(board: chess.Board, move: chess.Move, follow: List[chess.Move], *,
     line that follows (`follow` starts with the reply to `move`), and what
     that line wins. Returns None for an illegal move.
 
-        {"san": "Nd5", "ideas": [...], "labels": ["Fork"],
+        {"ideas": [...], "labels": ["Fork"],
          "because": "Nd5 forks the queen on c7 and the rook on e7.",
          "line": "14.Nd5 Qd8 15.Nxe7+", "outcome": "...", "tactical": True}
     """
@@ -539,7 +525,6 @@ def explain(board: chess.Board, move: chess.Move, follow: List[chess.Move], *,
     outcome = (line_outcome(board, full, pov=pov, eval_cp=eval_cp, sacrifice=sac)
                if len(full) > 1 else None)
     return {
-        "san": san,
         "ideas": ideas,
         "labels": [i["label"] for i in ideas],
         "because": because,

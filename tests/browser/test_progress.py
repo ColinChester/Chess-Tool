@@ -7,6 +7,7 @@ import copy
 import json
 import sqlite3
 import time
+from types import SimpleNamespace
 
 import pytest
 from playwright.sync_api import expect
@@ -72,12 +73,7 @@ def _games(n, causes=None, start=NOW - 10 * DAY, tag="g"):
 
 
 def _cards(*mistakes):
-    cards = []
-    for c in progress.card_facts(list(mistakes)):
-        view = progress.card_view({**c, "level": 0})
-        del view["level"]
-        cards.append({**c, **view})
-    return cards
+    return progress.report_facts([], {"g": SimpleNamespace(user_mistakes_list=list(mistakes))})["cards"]
 
 
 def _report(name, games=None, mistakes=(FORK, HUNG)):

@@ -67,7 +67,6 @@ class ParsedGame:
     time_control: str = ""
     base: int = 0
     increment: int = 0
-    rated: bool = True
     eco: str = ""
     opening_name: str = ""
     termination: str = ""
@@ -272,7 +271,6 @@ def parse_game(game: dict, username: str) -> Optional[ParsedGame]:
         time_control=game.get("time_control") or "",
         base=base,
         increment=inc,
-        rated=game.get("rated", True),
         opening_name=_opening_name(game),
         user_color=user_color,
         user_rating=me.get("rating", 0),

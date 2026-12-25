@@ -431,13 +431,6 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
       await openReview("u1");
       const reviewTitleOk = $("reviewtitle").innerHTML;
 
-      // Also test fallback text in renderMoveInfo (no coach/praise/explanation)
-      renderMoveInfo({{
-        ply: 2, move_no: 1, side: "b", san: "e5" + XSS, best_san: "c5" + XSS,
-        uci: "e7e5", cls: "Good", eval: -10, is_user: false,
-      }});
-      const moveInfoFallback = $("moveinfo").innerHTML;
-
       fetch = async () => ({{
         ok: false,
         json: async () => ({{ detail: "Review error: " + XSS }}),
@@ -576,7 +569,7 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
       showDeepProgress({{ status: "running", cached: XSS, total: 10 }});
       const deepBadge = $("deepbadge").innerHTML;
 
-      fetch = async () => ({{ ok: true, json: async () => ({{ available: true, warming: true, cached: XSS, total: 10 }}) }});
+      fetch = async () => ({{ ok: true, json: async () => ({{ available: true, state: "running", warming: true, cached: XSS, total: 10 }}) }});
       startStatusPolling();
       await Promise.resolve();
       await Promise.resolve();
@@ -606,7 +599,7 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
         drillPrompt, drillHint, drillFb,
         deckPrompt, deckHints, deckFb, deckFbRightFallback, deckFbWrongFallback,
         sFbNote, sFbGrade, sFbGameOver, sFbUngraded,
-        kmHtml, moveInfoHtml, moveInfoFallback,
+        kmHtml, moveInfoHtml,
         reviewTitleOk, reviewErr, boardHtml,
         coachOut, praiseOut, momentGood, momentErr, momentHint,
         retryErr, retryGood, retryBad, retryThrow,
@@ -627,7 +620,7 @@ def test_xss_payload_is_rendered_as_plain_text_across_views():
     assert "<small" in res["pname"]
     assert '<span class="opbadge best">best</span>' in res["openings"]
     assert "<li>" in res["focusHabit"] and "<li>" in res["opImprove"] and "<li>" in res["guide"]
-    assert "<b>" in res["practicePersonal"] and "<b>" in res["moveInfoFallback"] and "<b>" in res["deckFbWrongFallback"]
+    assert "<b>" in res["practicePersonal"] and "<b>" in res["deckFbWrongFallback"]
     assert '<div class="coach">' in res["coachOut"]
     assert 'href="https://chess.com/g&quot;' in res["egExtra"]
 

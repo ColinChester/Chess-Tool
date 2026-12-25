@@ -12,6 +12,7 @@ present they set `engine_required: true` so the UI can prompt for a deep pass.
 """
 from __future__ import annotations
 
+import logging
 import statistics
 from collections import defaultdict
 from typing import Dict, List, Optional
@@ -20,6 +21,8 @@ import chess
 
 from .motifs import summarize_causes
 from .pgn import ParsedGame
+
+log = logging.getLogger(__name__)
 
 # Centipawn thresholds for "advantage / disadvantage" buckets (in cp).
 ADV_BUCKETS = [150, 200, 300, 400]      # 1.5, 2, 3, 4 pawns
@@ -361,8 +364,7 @@ def openings_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict
         else:
             status = "good" if win >= 55 else ("bad" if win < 40 else "neutral")
             text = f"{win:.0f}% win rate over {k} games."
-        popular.append({"name": row["name"], "games": k, "win": win,
-                        "move15": m15, "status": status, "text": text})
+        popular.append({"name": row["name"], "status": status, "text": text})
 
     # Gameplay-specific tips for the single most-played White and Black opening.
     specific_tips = []
@@ -505,7 +507,7 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
     }
 
     # Per-stage user error counts, recomputed from the stored user-POV curve.
-    stage = {s: {"blunders": 0, "mistakes": 0, "inaccuracies": 0, "games": 0}
+    stage = {s: {"blunders": 0, "mistakes": 0, "inaccuracies": 0}
              for s in ("opening", "middlegame", "endgame")}
     from .engine import INACCURACY, MISTAKE, BLUNDER, CLAMP
     for g in games:
@@ -515,7 +517,6 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
         curve = e.user_eval_curve
         user_white = e.user_color == "white"
         total = len(curve) - 1
-        seen = set()
         for i in range(total):
             mover_white = (i % 2 == 0)
             if mover_white != user_white:
@@ -524,12 +525,9 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
             after = max(-CLAMP, min(CLAMP, curve[i + 1]))
             loss = max(0, before - after)
             st = _stage_of(i, total, e.endgame_entry_ply)
-            seen.add(st)
             if loss >= BLUNDER: stage[st]["blunders"] += 1
             elif loss >= MISTAKE: stage[st]["mistakes"] += 1
             elif loss >= INACCURACY: stage[st]["inaccuracies"] += 1
-        for st in seen:
-            stage[st]["games"] += 1
 
     interp = []
     if user["blunders"] <= opp["blunders"]:
@@ -570,7 +568,7 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
 # --------------------------------------------------------------------------
 def time_detail(games: List[ParsedGame]) -> Dict:
     timed = [g for g in games if g.has_live_clock]
-    # Average time spent by phase (thirds of the game) as % of moves.
+    # Average seconds spent per move by phase (thirds of the user's moves).
     phase_spent = {"opening": [], "middlegame": [], "endgame": []}
     flagged = 0
     for g in timed:
@@ -932,10 +930,6 @@ def _tip_time(tip, sk, overall, details):
     return rationale, steps
 
 
-def _tip_flagging(tip, sk, overall, details):
-    return _tip_time(tip, sk, overall, details)
-
-
 def _tip_color(tip, sk, overall, details):
     side = tip.get("_side", "your weaker side")
     gap = tip.get("_gap", "")
@@ -964,7 +958,7 @@ _TIP_GEN = {
     "resourcefulness": _tip_resourcefulness,
     "endgames": _tip_endgames,
     "time_management": _tip_time,
-    "flagging": _tip_flagging,
+    "flagging": _tip_time,
     "color_balance": _tip_color,
 }
 
@@ -977,6 +971,7 @@ def enrich_tips(tips: List[Dict], skills: List[Dict], overall: Dict, details: Di
         try:
             rationale, steps = gen(t, sk, overall, details) if gen else ([], [])
         except Exception:
+            log.exception("Tip generator failed for %r", t.get("key"))
             rationale, steps = [], []
         t["rationale"] = rationale or [t.get("text", "")]
         t["steps"] = steps or ["Use the Game Review on a recent game to see concrete examples "

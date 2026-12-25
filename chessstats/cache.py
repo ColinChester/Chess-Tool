@@ -8,7 +8,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
-from typing import Any, Callable, Generic, Hashable, Optional, TypeVar
+from typing import Callable, Generic, Hashable, Optional, TypeVar
 
 V = TypeVar("V")
 
@@ -59,11 +59,6 @@ class BoundedTTLCache(Generic[V]):
                                            or weight > self.max_weight):
                 _, (_, oldest) = self._data.popitem(last=False)
                 weight -= self._weigh(oldest)
-
-    def pop(self, key: Hashable, default: Any = None) -> Any:
-        with self._lock:
-            hit = self._data.pop(key, None)
-            return default if hit is None else hit[1]
 
     def __len__(self) -> int:
         with self._lock:

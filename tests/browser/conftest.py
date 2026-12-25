@@ -8,7 +8,6 @@ repo's .cache/profiles.sqlite3 is never touched. Outside browser requests
 from __future__ import annotations
 
 import os
-import shutil
 import socket
 import subprocess
 import sys

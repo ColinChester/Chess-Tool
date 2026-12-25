@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
 import app as app_module
 from chessstats import profile, progress
@@ -29,11 +28,6 @@ FEN2 = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
 @pytest.fixture
 def browser(monkeypatch):
     monkeypatch.setenv("PROGRESS_STORE", "browser")
-
-
-@pytest.fixture
-def client():
-    return TestClient(app_module.app)
 
 
 @pytest.fixture

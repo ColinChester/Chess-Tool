@@ -192,53 +192,6 @@ def _clamp(cp: int) -> int:
     return max(-CLAMP, min(CLAMP, cp))
 
 
-# Point value of each piece, for naming the material a tactic wins/loses.
-PIECE_PTS = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3,
-             chess.ROOK: 5, chess.QUEEN: 9}
-PIECE_NAME = {chess.PAWN: "pawn", chess.KNIGHT: "knight", chess.BISHOP: "bishop",
-              chess.ROOK: "rook", chess.QUEEN: "queen"}
-
-
-def _material(board: chess.Board) -> int:
-    """Material balance in points, from White's perspective."""
-    bal = 0
-    for p in board.piece_map().values():
-        v = PIECE_PTS.get(p.piece_type, 0)
-        bal += v if p.color == chess.WHITE else -v
-    return bal
-
-
-def _line_material_swing(board: chess.Board, pv: List[chess.Move]) -> int:
-    """Material the side-to-move at `board` nets after playing out `pv` (points)."""
-    mover = board.turn
-    before = _material(board)
-    b = board.copy()
-    for mv in pv:
-        if mv not in b.legal_moves:
-            break
-        b.push(mv)
-    swing = _material(b) - before               # White's perspective
-    return swing if mover == chess.WHITE else -swing
-
-
-def _first_capture(board: chess.Board, pv: List[chess.Move]):
-    """(san, captured-piece-name) of the first capturing move in `pv`, else None."""
-    b = board.copy()
-    for mv in pv:
-        if mv not in b.legal_moves:
-            break
-        if b.is_capture(mv):
-            victim = b.piece_at(mv.to_square)
-            name = PIECE_NAME.get(victim.piece_type) if victim else "pawn"  # ep -> pawn
-            try:
-                san = b.san(mv)
-            except Exception:
-                san = mv.uci()
-            return san, name
-        b.push(mv)
-    return None
-
-
 # Move classifications (centipawn-loss based), chess.com-flavored.
 def classify_move(loss: int, is_best: bool, ply: int, in_opening: bool,
                   before_mover: Optional[int] = None,
@@ -261,54 +214,6 @@ def classify_move(loss: int, is_best: bool, ply: int, in_opening: bool,
     if loss < 200:
         return "Mistake"
     return "Blunder"
-
-
-def explain_move(cls: str, loss: int, before_mover: int, after_mover: int,
-                 played_san: str, best_san: Optional[str], signals: dict,
-                 beginner: bool = False) -> Optional[str]:
-    """A short, data-grounded note on why a move was good or bad. Evals are in
-    centipawns from the moving side's perspective. `signals` carries facts mined
-    from the engine's principal variations (see review_game)."""
-    bm, am = before_mover / 100, after_mover / 100      # pawns, mover's side
-
-    if cls in ("Inaccuracy", "Mistake", "Blunder", "Miss"):
-        sev = {"Inaccuracy": "inaccurate", "Mistake": "a mistake",
-               "Blunder": "a blunder", "Miss": "a missed win"}[cls]
-        lead = (f"{played_san} throws away a winning position"
-                if cls == "Miss" else f"{played_san} is {sev}")
-        parts = [f"{lead}, giving up about {loss / 100:.1f} pawns."]
-
-        # Why it's bad: concrete consequence the engine sees after this move.
-        if signals.get("allows_mate"):
-            parts.append(f"It walks into a forced mate in {signals['allows_mate']}.")
-        elif signals.get("opp_wins"):
-            reply_san, victim, pawns = signals["opp_wins"]
-            pts = round(pawns)
-            unit = "pawn" if pts == 1 else "pawns"
-            parts.append(f"After {reply_san} the opponent wins about {pts} {unit} of material.")
-
-        # The better choice, and what it would have done.
-        if best_san:
-            if signals.get("best_mates"):
-                parts.append(f"Stockfish had {best_san}, forcing mate in {signals['best_mates']}.")
-            elif signals.get("best_wins_material", 0) >= 1:
-                parts.append(f"Stockfish preferred {best_san}, winning material.")
-            elif signals.get("best_is_check"):
-                parts.append(f"Stockfish preferred {best_san}, with check.")
-            else:
-                parts.append(f"Stockfish preferred {best_san}.")
-
-        parts.append(f"The evaluation swings from {bm:+.1f} to {am:+.1f} for the side that moved.")
-        return " ".join(parts)
-
-    if cls == "Best" and (signals.get("best_is_capture") or signals.get("best_is_check")
-                          or abs(am) >= 1.5):
-        why = ("captures material" if signals.get("best_is_capture")
-               else "gives a strong check" if signals.get("best_is_check")
-               else "keeps your edge")
-        return (f"Best move — {played_san} {why}." if beginner
-                else f"Best move — {played_san} {why} ({am:+.1f}).")
-    return None
 
 
 # Below this rating, coaching text describes the position in words ("winning",
@@ -369,7 +274,6 @@ def coach_note(cls: str, before_mover: int, after_mover: int, played_san: str,
         "cause": primary["key"] if primary else None,
         "cause_label": primary["label"] if primary else None,
         "kind": primary["kind"] if primary else None,
-        "causes": [f["key"] for f in findings],
         "text": text,
     }
 
@@ -422,7 +326,7 @@ def praise_note(cls: str, before_mover: int, after_mover: int, played_san: str,
         f"Evaluation {before_mover / 100:+.1f} to {after_mover / 100:+.1f} for the side that moved.")
     text = " ".join(p for p in (headline, why, line, alt) if p)
     return {
-        "kind": "good", "headline": headline, "why": why, "line": line, "alt": alt,
+        "headline": headline, "why": why, "line": line, "alt": alt,
         "labels": ex["labels"] if ex else [], "tactical": bool(ex and ex["tactical"]),
         "evals": evals, "text": text,
     }
@@ -486,16 +390,15 @@ def select_key_moments(moves: List[dict], focus_cause: Optional[str] = None,
             "ply": m["ply"], "kind": kind, "title": title, "san": m["san"],
             "move_no": m["move_no"], "side": m["side"], "cls": m["cls"],
             "fen_before": prev["fen"] if prev else START_FEN,
-            "played_uci": m["uci"], "best_uci": m.get("best_uci"),
+            "best_uci": m.get("best_uci"),
             "best_san": m.get("best_san"), "coach": m.get("coach"),
             "praise": m.get("praise") if kind == "good" else None,
-            "note": m.get("explanation") if kind == "good" else None,
         })
     return out
 
 
 def _is_endgame_board(board: chess.Board) -> bool:
-    """Queens off, or <= ~13 points of non-pawn material per the usual rule."""
+    """<= 16 points of non-pawn material, or queens off and <= 24 points."""
     pieces = board.piece_map().values()
     nonpawn = sum(
         {chess.QUEEN: 9, chess.ROOK: 5, chess.BISHOP: 3, chess.KNIGHT: 3}.get(p.piece_type, 0)
@@ -584,7 +487,7 @@ class EngineAnalyzer:
     gave_up = False
 
     def __init__(self, path: str, depth: int = 12, max_games: int = 30):
-        import chess.engine  # lazy so the package imports without the binary
+        import chess.engine
         self.path = path
         self.depth = depth
         self.max_games = max_games
@@ -697,17 +600,6 @@ class EngineAnalyzer:
         return CACHE_DIR / f"{self._cache_key(g)}.json"
 
     # -- engine ------------------------------------------------------------
-    def _white_pov_cp(self, engine, board: chess.Board) -> int:
-        """Engine eval in centipawns from White's point of view."""
-        if board.is_game_over():
-            outcome = board.outcome()
-            if outcome is None or outcome.winner is None:
-                return 0
-            return CLAMP if outcome.winner == chess.WHITE else -CLAMP
-        info = self._search(engine, board, self.depth)
-        score = info["score"].white().score(mate_score=CLAMP)
-        return int(score) if score is not None else 0
-
     def _analyse(self, engine, board: chess.Board):
         """(cp, mate, pv) from White's point of view; pv capped at 6 moves."""
         if board.is_game_over():
@@ -790,13 +682,9 @@ class EngineAnalyzer:
         ge.opp_cpl = round(sum(opp_losses) / len(opp_losses), 1) if opp_losses else 0.0
 
         # Endgame entry: first ply where the board is an endgame.
-        board = chess.Board()
-        for i, m in enumerate(g.moves):
-            try:
-                board.push_san(m.san)
-            except Exception:
-                break
-            if _is_endgame_board(board):
+        after_boards = boards[1:] + ([board] if boards else [])
+        for i, b in enumerate(after_boards):
+            if _is_endgame_board(b):
                 ge.reached_endgame = True
                 ge.endgame_entry_ply = i + 1
                 # eval at the position after entering the endgame (ply i+1)
@@ -961,9 +849,9 @@ class EngineAnalyzer:
                 board.push(moves[i])
 
         out_moves = []
-        counts = {c: 0 for c in
-                  ("Brilliant", "Best", "Book", "Excellent", "Good", "Inaccuracy", "Miss",
-                   "Mistake", "Blunder")}
+        user_counts = {c: 0 for c in
+                       ("Brilliant", "Best", "Book", "Excellent", "Good", "Inaccuracy", "Miss",
+                        "Mistake", "Blunder")}
         board = chess.Board()
         user_causes: Dict[str, int] = {}
         for i in range(n):
@@ -983,17 +871,6 @@ class EngineAnalyzer:
             best_san = board.san(bm) if bm else None
             is_best = (bm is not None and bm == played)
 
-            # Facts mined from the engine's principal variations.
-            signals = {
-                "best_is_capture": bool(bm and board.is_capture(bm)),
-                "best_is_check": bool(bm and board.gives_check(bm)),
-                # Did the engine's best line win material for the mover?
-                "best_wins_material": _line_material_swing(board, pvs[i]),
-                # Could the mover have forced mate but didn't?
-                "best_mates": (mate_before if (mate_before and mate_before > 0
-                               and not (mate_after and mate_after > 0)) else None),
-            }
-
             # Engine's principal variation: SAN (for display) plus UCI + the FEN
             # after each move, so the frontend can play the line out on the board.
             lb = board.copy()
@@ -1010,16 +887,6 @@ class EngineAnalyzer:
 
             before_board = board.copy()
             board.push(played)  # board now at position i+1
-            # The opponent's refutation: does it walk into mate or lose material?
-            if mate_after is not None and mate_after < 0:
-                signals["allows_mate"] = abs(mate_after)
-            opp_pv = pvs[i + 1]
-            opp_swing = _line_material_swing(board, opp_pv)   # opponent's perspective
-            cap = _first_capture(board, opp_pv)
-            # Only claim "wins material" when the eval drop corroborates it; a raw
-            # PV count can over-read a mid-combination (recapture beyond horizon).
-            if cap and opp_swing >= 1 and opp_swing <= loss / 100 * 1.5 + 1:
-                signals["opp_wins"] = (cap[0], cap[1], float(opp_swing))
 
             cls = classify_move(loss, is_best, i, bool(g.opening_name),
                                 before_mover, after_mover)
@@ -1033,7 +900,8 @@ class EngineAnalyzer:
             if cls in ("Best", "Excellent") and ideas.is_brilliant(
                     played_ex, loss, before_mover, after_mover):
                 cls = "Brilliant"
-            counts[cls] = counts.get(cls, 0) + 1
+            if is_user:
+                user_counts[cls] = user_counts.get(cls, 0) + 1
             findings = motifs.diagnose_move(
                 before_board, played, pvs[i], pvs[i + 1], loss=loss,
                 before_mover=before_mover, after_mover=after_mover,
@@ -1054,9 +922,7 @@ class EngineAnalyzer:
             if is_user:
                 for f in findings:
                     user_causes[f["key"]] = user_causes.get(f["key"], 0) + 1
-            expl = coach["text"] if coach else praise["text"] if praise else explain_move(
-                cls, loss, before_mover, after_mover, played_san, best_san, signals,
-                beginner=beginner)
+            expl = coach["text"] if coach else praise["text"]
             out_moves.append({
                 "ply": i + 1, "move_no": i // 2 + 1, "side": "w" if side_white else "b",
                 "san": played_san, "uci": played.uci(), "fen": board.fen(),
@@ -1067,17 +933,13 @@ class EngineAnalyzer:
                 "coach": coach, "praise": praise,
             })
 
-        user_counts = {c: 0 for c in counts}
-        for m in out_moves:
-            if m["is_user"]:
-                user_counts[m["cls"]] += 1
         # average centipawn loss for the user
         user_losses = [m["cpl"] for m in out_moves if m["is_user"]]
         acpl = round(sum(user_losses) / len(user_losses), 1) if user_losses else 0.0
 
         return {
-            "uuid": g.uuid, "url": g.url, "opening_name": g.opening_name,
-            "user_color": "white" if user_white else "black", "result": g.user_result,
+            "uuid": g.uuid, "opening_name": g.opening_name,
+            "user_color": "white" if user_white else "black",
             "initial_eval": _clamp(white_eval[0]) if white_eval else 0,
             "moves": out_moves, "summary": user_counts, "acpl": acpl, "depth": depth,
             "beginner": beginner, "user_causes": user_causes,
@@ -1131,11 +993,6 @@ class EngineAnalyzer:
                         best_line.append(lb.san(mv)); lb.push(mv)
                     except Exception:
                         break
-                signals = {
-                    "best_is_capture": bool(best and board.is_capture(best)),
-                    "best_is_check": bool(best and board.gives_check(best)),
-                    "best_wins_material": _line_material_swing(board, pv[:6]),
-                }
                 played_san = board.san(move)
                 mate_before = info["score"].white().mate()
                 before_board = board.copy()
@@ -1157,15 +1014,9 @@ class EngineAnalyzer:
         after_mover = after_c if mover_white else -after_c
         is_best = (best is not None and move == best)
 
-        # Consequence of the player's move: mate allowed / material lost.
+        # Consequence of the player's move: mate distance from mover's POV.
         mate_mover = (mate_after if mover_white else -mate_after) \
             if mate_after is not None else None
-        if mate_mover is not None and mate_mover < 0:
-            signals["allows_mate"] = abs(mate_mover)
-        cap = _first_capture(board, opp_pv)
-        opp_swing = _line_material_swing(board, opp_pv)
-        if cap and opp_swing >= 1 and opp_swing <= loss / 100 * 1.5 + 1:
-            signals["opp_wins"] = (cap[0], cap[1], float(opp_swing))
 
         cls = classify_move(loss, is_best, 99, False, before_mover, after_mover)
         mate_b_mover = (mate_before if mover_white else -mate_before) \
@@ -1191,20 +1042,12 @@ class EngineAnalyzer:
                            reply_ex=reply_ex, best_ex=best_ex)
         praise = praise_note(cls, before_mover, after_mover, played_san, best_san,
                              played_ex, beginner=beginner)
-        comment = coach["text"] if coach else praise["text"] if praise else explain_move(
-            cls, loss, before_mover, after_mover, played_san, best_san, signals)
-        if not comment:
-            comment = {
-                "Best": f"{played_san} is the engine's top choice — excellent.",
-                "Excellent": f"{played_san} is excellent, right in line with the engine.",
-                "Good": f"{played_san} is a solid, principled move.",
-                "Book": f"{played_san} is a fine developing move.",
-            }.get(cls, f"{played_san} keeps the game roughly level.")
+        comment = coach["text"] if coach else praise["text"]
 
         return {
-            "cls": cls, "loss": loss, "is_best": is_best,
+            "cls": cls,
             "played_san": played_san, "played_uci": move.uci(),
             "best_san": best_san, "best_uci": best_uci, "best_line": best_line,
-            "eval_before": before_mover, "eval_after": after_mover,
+            "eval_after": after_mover,
             "comment": comment, "coach": coach, "praise": praise, "depth": depth,
         }

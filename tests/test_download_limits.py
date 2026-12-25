@@ -1,8 +1,10 @@
 """One report downloads only so much, and only so many games stay in memory.
 Nothing here reaches chess.com: a server on this machine stands in for it."""
+import copy
 import gzip
 import json
 import threading
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -186,14 +188,12 @@ def test_cache_also_limits_what_its_entries_add_up_to():
 
 def test_kept_games_are_counted_not_only_players():
     assert app_module._GAMES.max_weight == 3000
+    kept = copy.copy(app_module._GAMES)         # its limits, without other tests' games
+    kept._data = OrderedDict()
     for n in range(20):
         games = {str(i): {} for i in range(300)}
-        app_module._GAMES.set(n, (games, []))
-    try:
-        assert len(app_module._GAMES) == 10
-    finally:
-        for n in range(20):
-            app_module._GAMES.pop(n)
+        kept.set(n, (games, []))
+    assert len(kept) == 10
 
 
 def test_only_games_the_background_run_can_use_are_kept_parsed(site, api, monkeypatch):

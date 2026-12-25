@@ -5,17 +5,10 @@ reports (they call chess.com and start background engine work), engine
 routes (each one runs Stockfish), and the rest of the API (cheap reads and the
 page's polling). Static files and the page itself are never limited."""
 import chess
-import pytest
-from fastapi.testclient import TestClient
 
 import app as app_module
 from chessstats import ratelimit
 from chessstats.ratelimit import RateLimiter, group_for
-
-
-@pytest.fixture
-def client():
-    return TestClient(app_module.app)
 
 
 def test_routes_are_grouped():

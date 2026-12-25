@@ -488,8 +488,8 @@ def test_report_still_answers_if_no_thread_can_start(sf, no_threads):
 
 # -- what the page is told ------------------------------------------------------
 
-# app.js shows "Analyzing games in the background" when `available` is true and
-# cached < total, so `available` must be false unless a run is really going.
+# app.js reads `state` and shows progress only for "ready" or "running" (with
+# games loaded); `available` stays true only for those two states.
 
 def test_status_while_running_then_ready(api, sf):
     report(api, "a")

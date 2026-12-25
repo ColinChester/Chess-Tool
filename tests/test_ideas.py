@@ -6,25 +6,9 @@ import chess
 
 from chessstats import ideas
 from chessstats.engine import ERROR_CLASSES, _explain_all, coach_note, praise_note
+from tests.test_motifs import _board, _line
 
 W, B = chess.WHITE, chess.BLACK
-
-
-def _board(*sans, fen=None):
-    b = chess.Board(fen) if fen else chess.Board()
-    for s in sans:
-        b.push_san(s)
-    return b
-
-
-def _line(board, *sans):
-    b = board.copy()
-    out = []
-    for s in sans:
-        mv = b.parse_san(s)
-        out.append(mv)
-        b.push(mv)
-    return out
 
 
 def _ex(board, san, *follow, pov=W, **kw):

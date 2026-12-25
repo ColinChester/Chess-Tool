@@ -17,7 +17,7 @@ from typing import Annotated, Dict, List, Literal, Optional, Type, TypeVar
 import chess
 import chess.engine
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.requests import ClientDisconnect
@@ -31,7 +31,7 @@ from chessstats.bulk import BulkQueue, DeepQueueFull, VisitorQueueFull
 from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
 from chessstats.details import build_details, enrich_tips
-from chessstats.engine import TIMEOUT_MESSAGE, EngineAnalyzer, review_running
+from chessstats.engine import TIMEOUT_MESSAGE, EngineAnalyzer, _env_int, review_running
 from chessstats.motifs import CAUSES
 from chessstats.pgn import ParsedGame, parse_game
 from chessstats.positions import position_error as _fen_error
@@ -43,13 +43,6 @@ STATIC_DIR = BASE_DIR / "static"
 app = FastAPI(title="Chess Stats", version=__version__)
 log = logging.getLogger("chessstats.app")
 client = ChessComClient()
-
-
-def _env_int(name: str, default: int, lo: int = 1) -> int:
-    try:
-        return max(lo, int(os.environ.get(name, default)))
-    except ValueError:
-        return default
 
 
 # How many recent games to pre-warm with the engine in the background, and the
@@ -268,7 +261,7 @@ def report(
                                   parsed[:WARM_THRESHOLD]))
 
     ctx = {"username": username, "profile": profile, "stats": stats,
-           "parsed": parsed, "limit": limit, "classes": classes,
+           "parsed": parsed, "classes": classes,
            "searched_back_to": searched_back_to}
 
     # Deep pass: run Stockfish when requested and available (cached per game).
@@ -324,19 +317,15 @@ def _build_report(ctx: dict, evals: dict, now: float) -> dict:
         "username": profile.get("username", username),
         "name": profile.get("name"),
         "avatar": profile.get("avatar"),
-        "url": profile.get("url"),
-        "country": profile.get("country", "").rsplit("/", 1)[-1],
         "title": profile.get("title"),
         "ratings": _extract_ratings(ctx["stats"]),
     }
     result["meta"] = {
         "games_analyzed": len(parsed),
         "engine_games": len(evals),
-        "requested_limit": ctx["limit"],
         "searched_back_to": ctx.get("searched_back_to"),
         "time_class_filter": ctx["classes"],
         "engine_available": EngineAnalyzer.create() is not None,
-        "generated_at": int(now),
     }
     return result
 
@@ -466,11 +455,11 @@ def _games_list(parsed: List[ParsedGame]) -> List[dict]:
     rows = []
     for g in sorted(parsed, key=lambda x: x.end_time, reverse=True):
         rows.append({
-            "uuid": g.uuid, "url": g.url, "end_time": g.end_time,
+            "uuid": g.uuid, "end_time": g.end_time,
             "time_class": g.time_class, "opening_name": g.opening_name or "—",
             "color": "white" if g.user_color else "black",
             "result": g.user_result, "user_rating": g.user_rating,
-            "opp_rating": g.opp_rating, "plies": g.total_plies,
+            "opp_rating": g.opp_rating,
         })
     return rows
 
@@ -483,9 +472,8 @@ def engine_status(username: str = Query(..., min_length=1)):
     "running", "queued", or "idle" (nothing is going to happen: the run was
     skipped, interrupted or failed, or the user is unknown).
 
-    The page shows "Analyzing games in the background" whenever `available` is
-    true and games are missing, so `available` is only true when there is
-    progress to show: "running" or "ready"."""
+    The page reads `state` and shows progress only for "ready" or "running"
+    (with games loaded); `available` stays true only for those two states."""
     uname = username.strip().lstrip("@").lower()
     entry = _GAMES.get(uname)
     analyzer = EngineAnalyzer.create(depth=ENGINE_DEPTH, max_games=WARM_THRESHOLD)
@@ -556,7 +544,6 @@ def review(
                             detail="The engine couldn't analyse that game. Please try again.")
     review["white"] = raw.get("white", {})
     review["black"] = raw.get("black", {})
-    review["time_class"] = raw.get("time_class")
     return review
 
 
@@ -604,10 +591,6 @@ USERNAME_RE = r"^@?[A-Za-z0-9_-]{1,50}$"
 UCI_RE = r"^[a-h][1-8][a-h][1-8][qrbn]?$"
 
 
-def _profile_user(username: str) -> str:
-    return username.strip().lstrip("@").lower()
-
-
 @app.get("/api/trainer/due")
 def trainer_due(
     username: str = Query(..., min_length=1, max_length=51, pattern=USERNAME_RE),
@@ -616,7 +599,7 @@ def trainer_due(
     """The player's own mistakes that are due for review, focus habit first."""
     if not player_profile.enabled():
         return {"cards": [], "focus": None, "enabled": False}
-    uname = _profile_user(username)
+    uname = username.strip().lstrip("@").lower()
     cards = player_profile.due_cards(uname, limit=limit)
     return {
         "cards": [player_profile.card_view(c) for c in cards],
@@ -724,7 +707,7 @@ def trainer_answer(raw: bytes = Depends(_trainer_body)):
     stored with the card always counts. With Stockfish so does any move graded
     Good or better."""
     body = _parse_body(TrainerAnswer, raw)
-    uname = _profile_user(body.username)
+    uname = body.username.strip().lstrip("@").lower()
     card = player_profile.get_card(uname, body.card_id)
     if card is None:
         raise HTTPException(status_code=404, detail="No such card for this player.")
@@ -732,8 +715,8 @@ def trainer_answer(raw: bytes = Depends(_trainer_body)):
     out = _grade_card(card, body.uci)
     now = time.time()
     updated = player_profile.answer_card(uname, body.card_id, out["correct"], now=now)
-    due = updated["due_at"] if updated else None
-    out.update(level=updated["level"] if updated else None,
+    due = updated["due_at"]
+    out.update(level=updated["level"],
                retired=due is None,
                next_due_days=None if due is None else round((due - now) / 86400, 3))
     return out
@@ -817,14 +800,10 @@ class ProgressAnswer(_Record):
     uci: str = Field(..., pattern=UCI_RE)
 
 
-@app.post("/api/progress/answer")
-def progress_answer(raw: bytes = Depends(_limited_body)):
-    """Grade a move for one mistake card the page sent, and say when the card
-    comes back. The reply is /api/trainer/answer's plus `delay_seconds`."""
-    body = _parse_body(ProgressAnswer, raw)
-    card = body.card.model_dump()
+def _playable_board(fen: str) -> chess.Board:
+    """Parse `fen` and ensure it is a legal, unfinished position."""
     try:
-        board = chess.Board(card["fen"])
+        board = chess.Board(fen)
     except ValueError:
         raise HTTPException(status_code=422, detail="Could not read that position.")
     reason = _fen_error(board)
@@ -832,6 +811,16 @@ def progress_answer(raw: bytes = Depends(_limited_body)):
         raise HTTPException(status_code=422, detail=reason)
     if board.is_game_over():
         raise HTTPException(status_code=409, detail="The game is already over.")
+    return board
+
+
+@app.post("/api/progress/answer")
+def progress_answer(raw: bytes = Depends(_limited_body)):
+    """Grade a move for one mistake card the page sent, and say when the card
+    comes back. The reply is /api/trainer/answer's plus `delay_seconds`."""
+    body = _parse_body(ProgressAnswer, raw)
+    card = body.card.model_dump()
+    board = _playable_board(card["fen"])
     best = _read_move(card["best_uci"])
     if best not in board.legal_moves:
         raise HTTPException(status_code=422, detail="That card's best move isn't legal.")
@@ -900,15 +889,7 @@ def board_move(
 ):
     """Play a move on the sandbox board: apply it server-side (so castling,
     en passant and promotion stay correct) and have Stockfish grade it."""
-    try:
-        board = chess.Board(fen)
-    except Exception:
-        raise HTTPException(status_code=422, detail="Could not read that position.")
-    reason = _fen_error(board)
-    if reason:
-        raise HTTPException(status_code=422, detail=reason)
-    if board.is_game_over():
-        raise HTTPException(status_code=409, detail="The game is already over.")
+    board = _playable_board(fen)
 
     try:
         mv = chess.Move.from_uci(move)
@@ -954,13 +935,10 @@ def _extract_ratings(stats: dict) -> Dict[str, dict]:
         block = stats.get(key) or {}
         last = block.get("last") or {}
         best = block.get("best") or {}
-        rec = block.get("record") or {}
         if last or best:
             out[key.replace("chess_", "")] = {
                 "rating": last.get("rating"),
                 "best": best.get("rating"),
-                "record": {"w": rec.get("win"), "l": rec.get("loss"),
-                           "d": rec.get("draw")},
             }
     return out
 
@@ -972,7 +950,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 if __name__ == "__main__":
     import uvicorn
 
-    # Bind to all interfaces inside a container; hosts inject the port via $PORT.
+    # Default to localhost; container images set HOST=0.0.0.0 and hosts inject $PORT.
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8000"))
     uvicorn.run("app:app", host=host, port=port, reload=False)

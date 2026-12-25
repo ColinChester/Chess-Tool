@@ -6,7 +6,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
 import app as app_module
 from chessstats import profile
@@ -102,11 +101,6 @@ def test_card_view_hint_ladder():
 
 
 # -- endpoints -----------------------------------------------------------------
-
-@pytest.fixture
-def client():
-    return TestClient(app_module.app)
-
 
 def test_trainer_due_endpoint(client):
     r = client.get("/api/trainer/due", params={"username": "alice"})

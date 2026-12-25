@@ -361,8 +361,7 @@ def openings_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict
         else:
             status = "good" if win >= 55 else ("bad" if win < 40 else "neutral")
             text = f"{win:.0f}% win rate over {k} games."
-        popular.append({"name": row["name"], "games": k, "win": win,
-                        "move15": m15, "status": status, "text": text})
+        popular.append({"name": row["name"], "status": status, "text": text})
 
     # Gameplay-specific tips for the single most-played White and Black opening.
     specific_tips = []
@@ -505,7 +504,7 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
     }
 
     # Per-stage user error counts, recomputed from the stored user-POV curve.
-    stage = {s: {"blunders": 0, "mistakes": 0, "inaccuracies": 0, "games": 0}
+    stage = {s: {"blunders": 0, "mistakes": 0, "inaccuracies": 0}
              for s in ("opening", "middlegame", "endgame")}
     from .engine import INACCURACY, MISTAKE, BLUNDER, CLAMP
     for g in games:
@@ -515,7 +514,6 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
         curve = e.user_eval_curve
         user_white = e.user_color == "white"
         total = len(curve) - 1
-        seen = set()
         for i in range(total):
             mover_white = (i % 2 == 0)
             if mover_white != user_white:
@@ -524,12 +522,9 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
             after = max(-CLAMP, min(CLAMP, curve[i + 1]))
             loss = max(0, before - after)
             st = _stage_of(i, total, e.endgame_entry_ply)
-            seen.add(st)
             if loss >= BLUNDER: stage[st]["blunders"] += 1
             elif loss >= MISTAKE: stage[st]["mistakes"] += 1
             elif loss >= INACCURACY: stage[st]["inaccuracies"] += 1
-        for st in seen:
-            stage[st]["games"] += 1
 
     interp = []
     if user["blunders"] <= opp["blunders"]:

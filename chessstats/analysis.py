@@ -15,7 +15,7 @@ which numbers are solid (time) vs. estimated (tactics without an engine).
 from __future__ import annotations
 
 import statistics
-from collections import Counter, defaultdict
+from collections import defaultdict
 from typing import Dict, List, Optional
 
 import chess
@@ -101,7 +101,6 @@ def score_time_management(games: List[ParsedGame]) -> Dict:
             "lost_on_time": flagged,
             "lost_on_time_pct": round(flag_rate * 100, 1),
             "time_scramble_games_pct": round(scramble_rate * 100, 1),
-            "moves_under_5s_pct": round(blunderzone_rate * 100, 1),
             "avg_seconds_per_move": round(statistics.mean(avg_spent_samples), 1)
             if avg_spent_samples else None,
         },
@@ -138,14 +137,11 @@ def score_openings(games: List[ParsedGame], evals=None) -> Dict:
     for name, gs in by_opening.items():
         if name == "Unknown":
             continue
-        wins = sum(1 for g in gs if g.user_result == "win")
-        draws = sum(1 for g in gs if g.user_result == "draw")
         score_pts = sum(_result_value(g.user_result) for g in gs)
         accs = [g.user_accuracy for g in gs if g.user_accuracy is not None]
         families.append({
             "name": name,
             "games": len(gs),
-            "win_pct": round(_rate(wins, len(gs)) * 100, 1),
             "score_pct": round(_rate(score_pts, len(gs)) * 100, 1),
             "avg_accuracy": round(statistics.mean(accs), 1) if accs else None,
         })
@@ -209,8 +205,7 @@ def score_endgames(games: List[ParsedGame], evals=None) -> Dict:
                 "score": round(_clamp(pct), 1), "confidence": "high",
                 "stats": {"games_reached_endgame": len(rows),
                           "endgame_score_pct": round(_rate(
-                              sum(_result_value(g.user_result) for g, _ in rows), len(rows)) * 100, 1),
-                          "endgame_rate_pct": round(_rate(len(rows), len(games)) * 100, 1)},
+                              sum(_result_value(g.user_result) for g, _ in rows), len(rows)) * 100, 1)},
             }
     eg = [g for g in games if _is_endgame(g)]
     if not eg:
@@ -219,9 +214,6 @@ def score_endgames(games: List[ParsedGame], evals=None) -> Dict:
             "confidence": "low",
             "stats": {"games_reached_endgame": 0, "note": "Too few endgames seen."},
         }
-    wins = sum(1 for g in eg if g.user_result == "win")
-    draws = sum(1 for g in eg if g.user_result == "draw")
-    losses = sum(1 for g in eg if g.user_result == "loss")
     score_pts = sum(_result_value(g.user_result) for g in eg)
     pct = _rate(score_pts, len(eg)) * 100
     return {
@@ -232,8 +224,6 @@ def score_endgames(games: List[ParsedGame], evals=None) -> Dict:
         "stats": {
             "games_reached_endgame": len(eg),
             "endgame_score_pct": round(pct, 1),
-            "wins": wins, "draws": draws, "losses": losses,
-            "endgame_rate_pct": round(_rate(len(eg), len(games)) * 100, 1),
         },
     }
 
@@ -253,7 +243,7 @@ def score_advantage_capitalization(games: List[ParsedGame], evals=None) -> Dict:
                 "key": "advantage_capitalization", "label": "Advantage Capitalization",
                 "score": round(_clamp(pct), 1), "confidence": "high",
                 "stats": {"qualifying_games": len(qual), "converted_wins": won,
-                          "failed_to_convert": len(qual) - won, "conversion_pct": round(pct, 1)},
+                          "conversion_pct": round(pct, 1)},
             }
     rated = [g for g in games
              if g.user_accuracy is not None and g.opp_accuracy is not None]
@@ -267,7 +257,6 @@ def score_advantage_capitalization(games: List[ParsedGame], evals=None) -> Dict:
                       "note": "Need games with chess.com accuracy data to estimate."},
         }
     converted = sum(1 for g in ahead if g.user_result == "win")
-    slipped = sum(1 for g in ahead if g.user_result != "win")
     pct = _rate(converted, len(ahead)) * 100
     return {
         "key": "advantage_capitalization",
@@ -277,7 +266,6 @@ def score_advantage_capitalization(games: List[ParsedGame], evals=None) -> Dict:
         "stats": {
             "qualifying_games": len(ahead),
             "converted_wins": converted,
-            "failed_to_convert": slipped,
             "conversion_pct": round(pct, 1),
         },
     }
@@ -343,8 +331,7 @@ def score_tactics(games: List[ParsedGame], evals=None) -> Dict:
             return {
                 "key": "tactics", "label": "Tactics", "score": round(score, 1),
                 "confidence": "high",
-                "stats": {"avg_cpl": round(avg_cpl, 1),
-                          "blunders_per_game": round(blunders_pg, 2),
+                "stats": {"blunders_per_game": round(blunders_pg, 2),
                           "mistakes_per_game": round(sum(e.user_mistakes for e in ge) / len(ge), 2)},
             }
     accs = [g.user_accuracy for g in games if g.user_accuracy is not None]
@@ -393,11 +380,8 @@ def overall_stats(games: List[ParsedGame]) -> Dict:
         gs = [g for g in games if g.user_color == color]
         w = sum(1 for g in gs if g.user_result == "win")
         d = sum(1 for g in gs if g.user_result == "draw")
-        return {"games": len(gs), "win_pct": round(_rate(w, len(gs)) * 100, 1),
+        return {"games": len(gs),
                 "score_pct": round(_rate(w + 0.5 * d, len(gs)) * 100, 1)}
-
-    by_class = Counter(g.time_class for g in games)
-    accs = [g.user_accuracy for g in games if g.user_accuracy is not None]
 
     # Rating trajectory (oldest -> newest) for a sparkline.
     chrono = sorted([g for g in games if g.user_rating], key=lambda g: g.end_time)
@@ -417,12 +401,9 @@ def overall_stats(games: List[ParsedGame]) -> Dict:
     return {
         "games": n,
         "wins": wins, "draws": draws, "losses": losses,
-        "win_pct": round(_rate(wins, n) * 100, 1),
         "score_pct": round(_rate(wins + 0.5 * draws, n) * 100, 1),
         "as_white": color_record(chess.WHITE),
         "as_black": color_record(chess.BLACK),
-        "by_time_class": dict(by_class),
-        "avg_accuracy": round(statistics.mean(accs), 1) if accs else None,
         "rating_series": rating_series,
         "current_streak": {"type": streak_type, "length": streak_len},
     }
@@ -457,7 +438,6 @@ def build_tips(skills: List[Dict], overall: Dict) -> List[Dict]:
         tips.append({
             "skill": s["label"],
             "key": s["key"],
-            "score": s["score"],
             "priority": "high" if s["score"] < 45 else "medium",
             "text": advice.get(s["key"], "Focus practice here."),
         })
@@ -465,7 +445,7 @@ def build_tips(skills: List[Dict], overall: Dict) -> List[Dict]:
     # Specific data-driven callouts.
     if tm and tm["stats"].get("lost_on_time", 0) > 0:
         tips.append({
-            "skill": "Time Management", "key": "flagging", "score": tm["score"],
+            "skill": "Time Management", "key": "flagging",
             "priority": "high",
             "text": f"You flagged (lost on time) in "
                     f"{tm['stats']['lost_on_time']} game(s). Play a touch faster in "
@@ -476,7 +456,7 @@ def build_tips(skills: List[Dict], overall: Dict) -> List[Dict]:
     worst = op["stats"].get("worst_opening") if op else None
     if worst and worst["score_pct"] < 40:
         tips.append({
-            "skill": "Openings", "key": "worst_opening", "score": op["score"],
+            "skill": "Openings", "key": "worst_opening",
             "priority": "medium",
             "text": f"Your weakest opening is “{worst['name']}” "
                     f"({worst['score_pct']}% score over {worst['games']} games). "
@@ -492,7 +472,7 @@ def build_tips(skills: List[Dict], overall: Dict) -> List[Dict]:
         side = "White" if color == "as_white" else "Black"
         tips.append({
             "skill": "Color Balance", "key": "color_balance",
-            "score": overall[color]["score_pct"], "priority": "medium",
+            "priority": "medium",
             "text": f"You score {gap:.0f} points lower with {side} "
                     f"({overall[color]['score_pct']}% vs {overall[other]['score_pct']}%). "
                     f"Your {side} opening repertoire is the place to invest.",

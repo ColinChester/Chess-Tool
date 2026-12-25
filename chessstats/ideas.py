@@ -505,7 +505,7 @@ def explain(board: chess.Board, move: chess.Move, follow: List[chess.Move], *,
     line that follows (`follow` starts with the reply to `move`), and what
     that line wins. Returns None for an illegal move.
 
-        {"san": "Nd5", "ideas": [...], "labels": ["Fork"],
+        {"ideas": [...], "labels": ["Fork"],
          "because": "Nd5 forks the queen on c7 and the rook on e7.",
          "line": "14.Nd5 Qd8 15.Nxe7+", "outcome": "...", "tactical": True}
     """
@@ -525,7 +525,6 @@ def explain(board: chess.Board, move: chess.Move, follow: List[chess.Move], *,
     outcome = (line_outcome(board, full, pov=pov, eval_cp=eval_cp, sacrifice=sac)
                if len(full) > 1 else None)
     return {
-        "san": san,
         "ideas": ideas,
         "labels": [i["label"] for i in ideas],
         "because": because,

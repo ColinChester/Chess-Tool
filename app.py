@@ -255,7 +255,7 @@ def report(
     _GAMES.set(username.lower(), ({g.get("uuid", ""): g for g in raw_games}, parsed))
 
     ctx = {"username": username, "profile": profile, "stats": stats,
-           "parsed": parsed, "limit": limit, "classes": classes}
+           "parsed": parsed, "classes": classes}
 
     # Deep pass: run Stockfish when requested and available (cached per game).
     # If every game is already cached this is instant, so answer directly.
@@ -310,18 +310,14 @@ def _build_report(ctx: dict, evals: dict, now: float) -> dict:
         "username": profile.get("username", username),
         "name": profile.get("name"),
         "avatar": profile.get("avatar"),
-        "url": profile.get("url"),
-        "country": profile.get("country", "").rsplit("/", 1)[-1],
         "title": profile.get("title"),
         "ratings": _extract_ratings(ctx["stats"]),
     }
     result["meta"] = {
         "games_analyzed": len(parsed),
         "engine_games": len(evals),
-        "requested_limit": ctx["limit"],
         "time_class_filter": ctx["classes"],
         "engine_available": EngineAnalyzer.create() is not None,
-        "generated_at": int(now),
     }
     return result
 
@@ -451,11 +447,11 @@ def _games_list(parsed: List[ParsedGame]) -> List[dict]:
     rows = []
     for g in sorted(parsed, key=lambda x: x.end_time, reverse=True):
         rows.append({
-            "uuid": g.uuid, "url": g.url, "end_time": g.end_time,
+            "uuid": g.uuid, "end_time": g.end_time,
             "time_class": g.time_class, "opening_name": g.opening_name or "—",
             "color": "white" if g.user_color else "black",
             "result": g.user_result, "user_rating": g.user_rating,
-            "opp_rating": g.opp_rating, "plies": g.total_plies,
+            "opp_rating": g.opp_rating,
         })
     return rows
 
@@ -541,7 +537,6 @@ def review(
                             detail="The engine couldn't analyse that game. Please try again.")
     review["white"] = raw.get("white", {})
     review["black"] = raw.get("black", {})
-    review["time_class"] = raw.get("time_class")
     return review
 
 
@@ -935,13 +930,10 @@ def _extract_ratings(stats: dict) -> Dict[str, dict]:
         block = stats.get(key) or {}
         last = block.get("last") or {}
         best = block.get("best") or {}
-        rec = block.get("record") or {}
         if last or best:
             out[key.replace("chess_", "")] = {
                 "rating": last.get("rating"),
                 "best": best.get("rating"),
-                "record": {"w": rec.get("win"), "l": rec.get("loss"),
-                           "d": rec.get("draw")},
             }
     return out
 

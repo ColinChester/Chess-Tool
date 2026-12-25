@@ -274,7 +274,6 @@ def coach_note(cls: str, before_mover: int, after_mover: int, played_san: str,
         "cause": primary["key"] if primary else None,
         "cause_label": primary["label"] if primary else None,
         "kind": primary["kind"] if primary else None,
-        "causes": [f["key"] for f in findings],
         "text": text,
     }
 
@@ -327,7 +326,7 @@ def praise_note(cls: str, before_mover: int, after_mover: int, played_san: str,
         f"Evaluation {before_mover / 100:+.1f} to {after_mover / 100:+.1f} for the side that moved.")
     text = " ".join(p for p in (headline, why, line, alt) if p)
     return {
-        "kind": "good", "headline": headline, "why": why, "line": line, "alt": alt,
+        "headline": headline, "why": why, "line": line, "alt": alt,
         "labels": ex["labels"] if ex else [], "tactical": bool(ex and ex["tactical"]),
         "evals": evals, "text": text,
     }
@@ -391,10 +390,9 @@ def select_key_moments(moves: List[dict], focus_cause: Optional[str] = None,
             "ply": m["ply"], "kind": kind, "title": title, "san": m["san"],
             "move_no": m["move_no"], "side": m["side"], "cls": m["cls"],
             "fen_before": prev["fen"] if prev else START_FEN,
-            "played_uci": m["uci"], "best_uci": m.get("best_uci"),
+            "best_uci": m.get("best_uci"),
             "best_san": m.get("best_san"), "coach": m.get("coach"),
             "praise": m.get("praise") if kind == "good" else None,
-            "note": m.get("explanation") if kind == "good" else None,
         })
     return out
 
@@ -851,9 +849,9 @@ class EngineAnalyzer:
                 board.push(moves[i])
 
         out_moves = []
-        counts = {c: 0 for c in
-                  ("Brilliant", "Best", "Book", "Excellent", "Good", "Inaccuracy", "Miss",
-                   "Mistake", "Blunder")}
+        user_counts = {c: 0 for c in
+                       ("Brilliant", "Best", "Book", "Excellent", "Good", "Inaccuracy", "Miss",
+                        "Mistake", "Blunder")}
         board = chess.Board()
         user_causes: Dict[str, int] = {}
         for i in range(n):
@@ -902,7 +900,8 @@ class EngineAnalyzer:
             if cls in ("Best", "Excellent") and ideas.is_brilliant(
                     played_ex, loss, before_mover, after_mover):
                 cls = "Brilliant"
-            counts[cls] = counts.get(cls, 0) + 1
+            if is_user:
+                user_counts[cls] = user_counts.get(cls, 0) + 1
             findings = motifs.diagnose_move(
                 before_board, played, pvs[i], pvs[i + 1], loss=loss,
                 before_mover=before_mover, after_mover=after_mover,
@@ -934,17 +933,13 @@ class EngineAnalyzer:
                 "coach": coach, "praise": praise,
             })
 
-        user_counts = {c: 0 for c in counts}
-        for m in out_moves:
-            if m["is_user"]:
-                user_counts[m["cls"]] += 1
         # average centipawn loss for the user
         user_losses = [m["cpl"] for m in out_moves if m["is_user"]]
         acpl = round(sum(user_losses) / len(user_losses), 1) if user_losses else 0.0
 
         return {
-            "uuid": g.uuid, "url": g.url, "opening_name": g.opening_name,
-            "user_color": "white" if user_white else "black", "result": g.user_result,
+            "uuid": g.uuid, "opening_name": g.opening_name,
+            "user_color": "white" if user_white else "black",
             "initial_eval": _clamp(white_eval[0]) if white_eval else 0,
             "moves": out_moves, "summary": user_counts, "acpl": acpl, "depth": depth,
             "beginner": beginner, "user_causes": user_causes,
@@ -1050,9 +1045,9 @@ class EngineAnalyzer:
         comment = coach["text"] if coach else praise["text"]
 
         return {
-            "cls": cls, "loss": loss, "is_best": is_best,
+            "cls": cls,
             "played_san": played_san, "played_uci": move.uci(),
             "best_san": best_san, "best_uci": best_uci, "best_line": best_line,
-            "eval_before": before_mover, "eval_after": after_mover,
+            "eval_after": after_mover,
             "comment": comment, "coach": coach, "praise": praise, "depth": depth,
         }

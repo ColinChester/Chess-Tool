@@ -19,28 +19,41 @@ def _review(uuid):
             "moves": [move], "key_moments": [], "initial_eval": 0}
 
 
+# Counts the replies the page has finished acting on. It reads each with
+# json(), and the timer runs only after the code waiting for that.
+COUNT_REPLIES = """() => {
+  window.repliesHandled = 0;
+  const read = Response.prototype.json;
+  Response.prototype.json = function () {
+    const reply = read.call(this);
+    reply.finally(() => setTimeout(() => { window.repliesHandled++; }));
+    return reply;
+  };
+}"""
+
+
 class Reviews:
     """Holds each /api/review request until the test answers it."""
 
     def __init__(self, page):
         self.page, self.held = page, {}
+        page.evaluate(COUNT_REPLIES)
         page.route("**/api/review*", lambda r: self.held.__setitem__(
             r.request.url.split("uuid=")[1].split("&")[0], r))
 
     def open(self, uuid):
         self.page.locator(f'#gameslist button[data-uuid="{uuid}"]').click()
-        for _ in range(100):
+        for _ in range(250):
             if uuid in self.held:
                 return
             self.page.wait_for_timeout(20)
         raise AssertionError(f"no review was requested for {uuid}")
 
     def answer(self, uuid, status=200):
-        with self.page.expect_response(lambda r: f"uuid={uuid}" in r.url) as got:
-            self.held.pop(uuid).fulfill(
-                status=status, json=_review(uuid) if status == 200 else {"detail": "too slow"})
-        got.value.finished()
-        self.page.wait_for_timeout(100)     # let the page act on it
+        before = self.page.evaluate("repliesHandled")
+        self.held.pop(uuid).fulfill(
+            status=status, json=_review(uuid) if status == 200 else {"detail": "too slow"})
+        self.page.wait_for_function("n => repliesHandled > n", arg=before)
 
 
 @pytest.fixture
@@ -88,10 +101,11 @@ def test_closed_review_stays_closed_when_its_reply_arrives(page, reviews):
 
 def test_slow_notice_of_a_closed_review_is_not_shown_in_the_next(page, stub_report):
     page.set_default_timeout(5000)
-    page.clock.install()
+    page.clock.install(time=1_700_000_000)
     page.reload()
     stub_report(_make_report())
     _submit_username(page, "testplayer")
+    page.clock.pause_at(1_700_000_600)      # from here only run_for moves the clock
     reviews = Reviews(page)
     reviews.open("game-1")
     page.locator("#reviewClose").click()

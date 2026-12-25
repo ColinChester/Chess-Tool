@@ -28,6 +28,9 @@ ADDRESS = {
     "King's Gambit": "Kings-Gambit",
     "Four Knights": "Four-Knights-Game",
     "Queen's Gambit Declined": "Queens-Gambit-Declined",
+    "Queen's Gambit Declined Albin": "Queens-Gambit-Declined-Albin-Countergambit",
+    "Queen's Gambit Declined Chigorin": "Queens-Gambit-Declined-Chigorin-Defense",
+    "Queen's Gambit Declined Baltic": "Queens-Gambit-Declined-Baltic-Pseudo-Slav-Defense",
     "Queen's Gambit": "Queens-Gambit",
     "Slav": "Slav-Defense",
     "London": "London-System",
@@ -69,6 +72,7 @@ def test_every_plan_is_found_by_its_chesscom_name(key, color):
     ("Kings-Gambit-Accepted-Modern-Defense", "King's Gambit"),
     ("Queens-Gambit-Declined-Vienna-Variation", "Queen's Gambit Declined"),
     ("Queens-Gambit-Accepted", "Queen's Gambit"),
+    ("English-Opening-Caro-Kann-Defensive-System", "English"),
     ("Kings-Pawn-Opening-Wayward-Queen-Attack-2...Nc6-3.Bc4", "King's Pawn"),
 ])
 def test_a_line_gets_the_plan_of_its_own_opening(address, key):
@@ -82,6 +86,6 @@ def test_a_modern_variation_is_not_a_modern_defense():
 
 @pytest.mark.parametrize("key", [
     "King's Gambit", "Queen's Gambit", "Queen's Gambit Declined", "Bishop's Opening", "Van't Kruijs",
-    "Italian Game Hungarian"])
+    "Italian Game Hungarian", "English"])
 def test_an_opening_with_opposite_aims_has_advice_for_each_side(key):
     assert _plan(ADDRESS[key], "White") != _plan(ADDRESS[key], "Black")

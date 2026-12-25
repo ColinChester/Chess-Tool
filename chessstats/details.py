@@ -88,6 +88,8 @@ def win_rate_detail(games: List[ParsedGame]) -> Dict:
 # Each entry gives advice for the *side the user is playing* ("w"/"b"), since an
 # opening named for a defense (e.g. "Sicilian Defense") can occur in a White game
 # (you played 1.e4 and got a Sicilian) or a Black game. "any" = side-agnostic.
+GENERAL_PLAN = ("apply the universal opening rules here — develop every minor piece, castle "
+                "early, and contest the center before launching anything.")
 OPENING_PLANS = [
     ("Sicilian", {
         "w": "you're scoring fine out of the opening — the leak comes later. Commit to ONE "
@@ -150,10 +152,10 @@ OPENING_PLANS = [
     ("Scotch", {"any": "complete development after the d4 break; don't grab the e-pawn at the "
                        "cost of king safety."}),
     ("King's Gambit", {
-        "w": "play Nf3 before chasing the f4 pawn, develop with Bc4 and d4, and castle so your "
-             "rook attacks down the f-file — your own king is the one you've exposed.",
-        "b": "give the gambit pawn back at the right moment for fast development, and tuck your "
-             "king away before attacking."}),
+        "w": "stop ...Qh4+ with an early Nf3, develop with Bc4 and d4, and castle so your rook "
+             "works on the f-file — your own king is the one you've exposed.",
+        "b": "if you take the gambit pawn, give it back at the right moment for fast "
+             "development, and tuck your king away before attacking."}),
     ("Four Knights", {"any": "play for the d4 break and keep pieces on the board — don't trade "
                              "into a dull, dead-equal position; you want winning chances."}),
     ("Queen's Gambit Declined", {
@@ -161,6 +163,10 @@ OPENING_PLANS = [
              "trade on d5 and push b4–b5 on the queenside, or prepare the e4 break.",
         "b": "solve the bad bishop with ...b6/...Bb7 or a timely ...dxc4 + ...c5; aim for the "
              "...c5 or ...e5 freeing break."}),
+    # Filed under Declined, but Black has already played ...e5, ...Nc6 or ...Bf5.
+    ("Queen's Gambit Declined Albin", {"any": GENERAL_PLAN}),
+    ("Queen's Gambit Declined Chigorin", {"any": GENERAL_PLAN}),
+    ("Queen's Gambit Declined Baltic", {"any": GENERAL_PLAN}),
     ("Queen's Gambit", {
         "w": "if Black takes on c4, win the pawn back with e3 and Bxc4 as you develop, castle, "
              "then use your extra center pawn to push e4.",
@@ -172,8 +178,11 @@ OPENING_PLANS = [
                      "for the e4 break to bring the position to life.",
                 "b": "hit it early with ...c5 and ...Qb6 pressuring b2, and trade off the "
                      "annoying dark-squared bishop with ...Nh5 or ...Bd6."}),
-    ("English", {"any": "treat it as a reversed Sicilian — grab the center with a timed "
-                        "...e5/...d5 and don't let the g2-bishop own the long diagonal."}),
+    ("English", {
+        "w": "treat it as a Sicilian with an extra move — aim g3 and Bg2 at the center, then "
+             "expand on the queenside with Rb1 and b4.",
+        "b": "treat it as a reversed Sicilian — grab the center with a timed ...e5/...d5 and "
+             "don't let the g2-bishop own the long diagonal."}),
     ("King's Pawn", {"any": "this is just the open game: develop knights before bishops, castle "
                             "by move ~6, and don't move the same piece twice."}),
     ("King's Pawn Opening King's Knight", {
@@ -193,8 +202,8 @@ OPENING_PLANS = [
         "b": "1.e3 hands you the center for free — take it with ...d5 and ...e5, support it with "
              "your knights, and castle."}),
     ("Italian Game Hungarian", {
-        "w": "...Be7 lets you take the center for free — castle, play d4, and use the extra space "
-             "to improve your pieces rather than rushing an attack.",
+        "w": "...Be7 is passive — play d4 straight away, castle, and use the extra space to "
+             "improve your pieces rather than rushing an attack.",
         "b": "...Be7 is solid but passive — still contest the center with ...d5 or ...d6 + "
              "...Nf6 rather than drifting into a cramped game."}),
 ]
@@ -216,8 +225,7 @@ def _opening_plan(name: str, color: str) -> str:
     if found:
         plans = min(found, key=lambda f: f[:2])[2]
         return plans.get(side) or plans.get("any") or next(iter(plans.values()))
-    return ("apply the universal opening rules here — develop every minor piece, castle "
-            "early, and contest the center before launching anything.")
+    return GENERAL_PLAN
 
 
 def _stage_errors(games: List[ParsedGame], evals) -> tuple:

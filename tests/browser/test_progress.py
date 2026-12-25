@@ -27,6 +27,7 @@ FORK_ID, HUNG_ID = (progress.card_id(m["fen"], m["played_uci"]) for m in (FORK, 
 NOTE = ("Progress is saved in this browser only. Download a backup to keep it safe. Some "
         "browsers, such as Safari, may delete it after 7 days without a visit.")
 XSS = '<img src=x onerror="window.__xss = 1">'
+DEEP_POLL_MS = 3000      # how often the page asks about a Deep job
 
 
 # -- fixtures and helpers -----------------------------------------------------------
@@ -407,6 +408,8 @@ def test_superseded_report_is_still_saved_to_its_player(visitor):
 
 def test_deep_result_that_arrives_after_another_report(visitor):
     page = visitor.page
+    page.clock.install()
+    page.reload()
     quick = _report("Alice")
     quick["meta"]["deep"] = {"job": "j1", "status": "running", "total": 5, "cached": 0}
     visitor.reports.update(alice=quick, bob=_report("Bob"))
@@ -415,6 +418,7 @@ def test_deep_result_that_arrives_after_another_report(visitor):
         "result": _report("Alice", _games(5, {"hung_piece": 1}))}))
     held = Held(page, "**/api/deep-job*")
     _analyze(page, "Alice")
+    page.clock.fast_forward(DEEP_POLL_MS)
     held.wait(page)
     _analyze(page, "Bob")
     held.release()
@@ -424,6 +428,8 @@ def test_deep_result_that_arrives_after_another_report(visitor):
 
 def test_deep_result_fills_an_open_practice_tab(visitor):
     page = visitor.page
+    page.clock.install()
+    page.reload()
     quick = _report("Alice")
     quick["meta"]["deep"] = {"job": "j1", "status": "running", "total": 5, "cached": 0}
     visitor.reports["alice"] = quick
@@ -431,6 +437,7 @@ def test_deep_result_fills_an_open_practice_tab(visitor):
     _analyze(page, "Alice")
     _practice(page)
     expect(page.locator("#deckEmpty")).to_contain_text("Play and analyze")
+    page.clock.fast_forward(DEEP_POLL_MS)
     held.wait(page)
     held.routes.pop().fulfill(json={
         "job": "j1", "status": "done", "total": 5, "cached": 5,

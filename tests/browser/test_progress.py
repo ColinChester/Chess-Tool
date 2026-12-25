@@ -27,7 +27,7 @@ FORK_ID, HUNG_ID = (progress.card_id(m["fen"], m["played_uci"]) for m in (FORK, 
 NOTE = ("Progress is saved in this browser only. Download a backup to keep it safe. Some "
         "browsers, such as Safari, may delete it after 7 days without a visit.")
 XSS = '<img src=x onerror="window.__xss = 1">'
-DEEP_POLL_MS = 3000      # how often the page asks about a Deep job
+DEEP_POLL = 3       # seconds between the page's questions about a Deep job
 
 
 # -- fixtures and helpers -----------------------------------------------------------
@@ -176,6 +176,14 @@ class Held:
         self.open = True
         while self.routes:
             self.routes.pop(0).fallback()
+
+
+def _skip_to_deep_poll(page, held):
+    """Moves the fake clock to the page's next question about a Deep job and holds
+    it there until the question arrives, so a slower poll is noticed."""
+    page.clock.pause_at(page.evaluate("Date.now() / 1000") + DEEP_POLL)
+    held.wait(page)
+    page.clock.resume()
 
 
 # -- the lists this page shares with the server -------------------------------------------
@@ -418,8 +426,7 @@ def test_deep_result_that_arrives_after_another_report(visitor):
         "result": _report("Alice", _games(5, {"hung_piece": 1}))}))
     held = Held(page, "**/api/deep-job*")
     _analyze(page, "Alice")
-    page.clock.fast_forward(DEEP_POLL_MS)
-    held.wait(page)
+    _skip_to_deep_poll(page, held)
     _analyze(page, "Bob")
     held.release()
     _until(page, lambda saved: len(saved["habits"]) == 1)
@@ -437,8 +444,7 @@ def test_deep_result_fills_an_open_practice_tab(visitor):
     _analyze(page, "Alice")
     _practice(page)
     expect(page.locator("#deckEmpty")).to_contain_text("Play and analyze")
-    page.clock.fast_forward(DEEP_POLL_MS)
-    held.wait(page)
+    _skip_to_deep_poll(page, held)
     held.routes.pop().fulfill(json={
         "job": "j1", "status": "done", "total": 5, "cached": 5,
         "result": _report("Alice", _games(5, {"hung_piece": 1}))})

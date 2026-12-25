@@ -208,6 +208,9 @@ function render(d) {
   renderGames(d.games || []);
   startStatusPolling();
   const m = d.meta;
+  $("searchnote").classList.toggle("hidden", !m.searched_back_to);
+  $("searchnote").textContent = m.searched_back_to
+    ? `This account has so many games that the search stopped at ${m.searched_back_to}. Older games aren't included.` : "";
   $("metafoot").textContent =
     `Analyzed ${m.games_analyzed} games · ${d.engine_used ? `Stockfish deep pass on ${m.engine_games} games` : "statistical pass"}` +
     `${m.engine_available && !d.engine_used ? " · Stockfish available (tick “Deep” for engine metrics)" : ""}` +

@@ -13,7 +13,7 @@ const COLORS = {
   track: "#1f2430", text: "#eef1f6",
 };
 
-if (window.Chart) {
+function setChartDefaults() {
   Chart.defaults.font.family = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
   Chart.defaults.font.size = 12;
   Chart.defaults.color = COLORS.muted;
@@ -385,15 +385,48 @@ function hideChart(canvas, note = "") {
   el.classList.toggle("hidden", !note);
 }
 
-// Draw a chart, or say it's missing when Chart.js (an outside script) didn't load.
+// Chart.js is an outside script that may arrive after the first report, or never.
+let chartState = "loading";          // then "ready" or "failed"
+const WAITING_CHARTS = new Map();    // canvas -> stand-in for the chart to draw there
+
+// Draw a chart, now or when Chart.js arrives, or say it's missing.
 function makeChart(canvas, config) {
-  if (!window.Chart) {
+  if (chartState === "ready") {
+    hideChart(canvas);              // clears an earlier note
+    canvas.style.display = "";
+    return new Chart(canvas, config);
+  }
+  if (chartState === "failed") {
     hideChart(canvas, "Chart unavailable: the chart library didn't load.");
     return null;
   }
-  hideChart(canvas);              // clears an earlier note
-  canvas.style.display = "";
-  return new Chart(canvas, config);
+  hideChart(canvas, "Loading chart…");
+  const waiting = {
+    config, chart: null,
+    destroy() {
+      if (waiting.chart) waiting.chart.destroy();
+      else if (WAITING_CHARTS.get(canvas) === waiting) WAITING_CHARTS.delete(canvas);
+    },
+  };
+  WAITING_CHARTS.set(canvas, waiting);
+  return waiting;
+}
+
+function loadOutsideFiles() {
+  const fonts = document.createElement("link");
+  fonts.rel = "stylesheet";
+  fonts.href = $("fonts").href;
+  document.head.appendChild(fonts);
+
+  const script = document.createElement("script");
+  script.onload = script.onerror = () => {
+    chartState = window.Chart ? "ready" : "failed";
+    if (window.Chart) setChartDefaults();
+    WAITING_CHARTS.forEach((w, canvas) => { w.chart = makeChart(canvas, w.config); });
+    WAITING_CHARTS.clear();
+  };
+  script.src = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js";
+  document.head.appendChild(script);
 }
 
 function drawGauge(score) {
@@ -2793,6 +2826,7 @@ function bindSandbox() {
 }
 
 initBoardTools();
+loadOutsideFiles();
 
 // Allow ?u=username deep links.
 const pre = new URLSearchParams(location.search).get("u");

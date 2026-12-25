@@ -31,7 +31,7 @@ from chessstats.bulk import BulkQueue, DeepQueueFull, VisitorQueueFull
 from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
 from chessstats.details import build_details, enrich_tips
-from chessstats.engine import TIMEOUT_MESSAGE, EngineAnalyzer
+from chessstats.engine import TIMEOUT_MESSAGE, EngineAnalyzer, review_running
 from chessstats.motifs import CAUSES
 from chessstats.pgn import ParsedGame, parse_game
 from chessstats.positions import position_error as _fen_error
@@ -142,8 +142,9 @@ def _warm_async(username: str, parsed: List[ParsedGame]) -> None:
     """Fill the engine cache for a user's recent games in a background thread,
     regardless of whether the deep pass was requested. Cheap if already cached.
 
-    Only an optimisation, so it's skipped when too many runs are waiting, and
-    a run stops after the game in progress when a Deep job needs its slot."""
+    Only an optimisation, so it's skipped when too many runs are waiting or a
+    game review is running, and a run stops after the game in progress when a
+    Deep job needs its slot or someone opens a review."""
     if EngineAnalyzer.create() is None:
         return
     uname = username.lower()
@@ -161,8 +162,10 @@ def _warm_async(username: str, parsed: List[ParsedGame]) -> None:
             _WARMING[uname] = "running"
         try:
             analyzer = EngineAnalyzer.create(depth=ENGINE_DEPTH, max_games=WARM_THRESHOLD)
-            if analyzer is not None:
-                analyzer.analyze(parsed, should_stop=_BULK.deep_waiting)
+            # Checked here too, because analyze() always does its first game.
+            if analyzer is not None and not review_running():
+                analyzer.analyze(
+                    parsed, should_stop=lambda: _BULK.deep_waiting() or review_running())
         except Exception:
             log.exception("Background warm run failed")
         finally:
@@ -290,7 +293,7 @@ def report(
     result = _build_report(ctx, {}, now)
 
     # Always pre-warm the engine cache in the background (even if Deep is off),
-    # so a later deep analysis / review returns quickly.
+    # so a later deep analysis returns quickly.
     _warm_async(username, parsed)
 
     _CACHE.set(cache_key, result)

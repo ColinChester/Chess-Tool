@@ -309,7 +309,7 @@ def move_ideas(board: chess.Board, move: chess.Move, *,
     checkers = after.checkers()
     if len(checkers) >= 2:
         add(_idea("double_check", "gives double check, so the king has to move"))
-    elif checkers and to not in checkers:
+    elif checkers and to not in checkers and not board.is_castling(move):
         csq = next(iter(checkers))
         add(_idea("discovered_attack",
                   f"uncovers a check from {n.piece(after, csq)}",
@@ -325,7 +325,7 @@ def move_ideas(board: chess.Board, move: chess.Move, *,
     if "discovered_attack" not in keys and "double_check" not in keys:
         for s in after.pieces(chess.BISHOP, mover) | after.pieces(chess.ROOK, mover) \
                 | after.pieces(chess.QUEEN, mover):
-            if s == to:
+            if s == to or board.piece_at(s) != after.piece_at(s):
                 continue
             new = after.attacks(s) & ~board.attacks(s)
             hits = [t for t in new if after.piece_at(t) and after.piece_at(t).color == opp

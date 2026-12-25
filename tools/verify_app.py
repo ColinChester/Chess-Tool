@@ -292,9 +292,11 @@ def main() -> int:
     shots = args.shots or Path(tempfile.mkdtemp(prefix="verify-shots-"))
     shots.mkdir(parents=True, exist_ok=True)
     if args.mode == "both":     # each mode has its own server, browser and folder
-        runs = [subprocess.Popen([sys.executable, __file__, "--mode", mode, "--shots", str(shots)])
-                for mode in ("browser", "server")]
-        return int(any([r.wait() for r in runs]))
+        runs = {mode: subprocess.Popen([sys.executable, __file__, "--mode", mode, "--shots", str(shots)])
+                for mode in ("browser", "server")}
+        failed = [mode for mode, proc in runs.items() if proc.wait()]
+        print(f"FAILED: {', '.join(failed)}" if failed else "Both modes passed")
+        return 1 if failed else 0
     from playwright.sync_api import sync_playwright
     started = time.time()
     with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix="verify-") as tmp:

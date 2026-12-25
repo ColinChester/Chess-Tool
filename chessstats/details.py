@@ -268,8 +268,9 @@ def _specific_opening_tip(color: str, row: dict, sub: List[ParsedGame], evals, m
     obs = f"You score {score_pct:.0f}% with it."
     if evals:
         _stage, worst, acpl = _stage_errors(sub, evals)
+        has_errors = acpl is not None and any(v["b"] or v["m"] for v in _stage.values())
         cpl_txt = f" (avg centipawn loss {acpl} there)" if acpl is not None else ""
-        if m15 is not None and m15 >= 0.3 and score_pct < 50:
+        if m15 is not None and m15 >= 0.3 and score_pct < 50 and has_errors:
             obs = (f"You actually come out of it fine — about {m15:+.1f} pawns at move 15 — "
                    f"then fall apart: most of your errors in this line land in the {worst}"
                    f"{cpl_txt}. The opening isn't the problem; the plan *after* it is.")
@@ -277,8 +278,13 @@ def _specific_opening_tip(color: str, row: dict, sub: List[ParsedGame], evals, m
             obs = (f"You're already {m15:+.1f} pawns down by move 15 — you're playing the "
                    f"moves in the wrong order. Re-drill the first 8–10 moves until they're "
                    f"automatic, because you keep starting the middlegame on the back foot.")
-        else:
-            lead = f"Roughly level out of the opening ({m15:+.1f} pawns); " if m15 is not None else ""
+        elif has_errors:
+            if m15 is None:
+                lead = ""
+            elif m15 >= 0.3:
+                lead = f"Ahead out of the opening ({m15:+.1f} pawns at move 15); "
+            else:
+                lead = f"Roughly level out of the opening ({m15:+.1f} pawns); "
             obs = (f"{lead}your results here hinge on the {worst}, where most of your "
                    f"mistakes happen{cpl_txt}.")
     text = (f"Your most-played {color} opening is the {name} — {n} games, {win:.0f}% wins "
@@ -524,7 +530,7 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
         interp.append(_bad("Comparison with opponents",
             f"You blunder more than your opponents on average "
             f"({user['blunders']} vs {opp['blunders']} blunders/game)."))
-    worst_stage = max(stage, key=lambda s: stage[s]["blunders"] + stage[s]["mistakes"])
+    worst_stage = max(stage, key=lambda s: stage[s]["blunders"] * 2 + stage[s]["mistakes"])
     interp.append(_neut("Where it goes wrong",
         f"Most of your errors happen in the {worst_stage}. Average centipawn loss: "
         f"{user['avg_cpl']}."))
@@ -705,10 +711,17 @@ def _tip_tactics(tip, sk, overall, details):
     adv0 = adv[0] if adv else None
     score = sk.get("tactics", {}).get("score")
 
+    comparable = [s["score"] for k, s in sk.items()
+                  if s.get("score") is not None
+                  and (k != "time_management" or (s.get("stats") or {}).get("games_analyzed"))]
+    is_lowest = score is not None and bool(comparable) and score == min(comparable)
+
     rationale = []
     if blun is not None:
+        lead = (f"Tactics is your lowest skill at {score}/100." if is_lowest
+                else f"Your Tactics score is {score}/100.")
         rationale.append(
-            f"Tactics is your lowest skill at {score}/100. Across your analyzed games "
+            f"{lead} Across your analyzed games "
             f"Stockfish counted an average of {blun} blunders and {mist} mistakes per "
             f"game (avg centipawn loss {cpl}), and most of them happen in the {worst}.")
         rationale.append(
@@ -727,7 +740,7 @@ def _tip_tactics(tip, sk, overall, details):
             f"The pattern behind it: your most common mistake is “{top['label'].lower()}”, "
             f"{top['count']} times in your last {top['games']} analyzed games. That's one habit "
             f"away from fixed: {top['ask'][0].lower()}{top['ask'][1:]}")
-    if adv0 and adv0.get("games"):
+    if adv0 and adv0.get("games") and (adv0.get("pct") or 0) < 100:
         rationale.append(
             f"It compounds downstream: you reached a winning position in {adv0['games']} "
             f"games but converted only {adv0['pct']}% — usually a single tactic thrown away.")
@@ -799,14 +812,20 @@ def _tip_advantage(tip, sk, overall, details):
     b = (details.get("advantage_capitalization") or {}).get("buckets") or []
     b0 = b[0] if b else None
     rationale = []
-    if b0 and b0.get("games"):
+    if b0 and b0.get("games") and (b0.get("pct") or 0) >= 100:
         rationale.append(
-            f"You get winning positions plenty — +1.5 pawns or more in {b0['games']} of "
-            f"your games — but win only {b0['pct']}% of them. Your problem isn’t *getting* "
-            f"an advantage; it’s *closing it out*.")
-    rationale.append(
-        "Blowing won positions is the most rating-expensive mistake there is: it’s a full "
-        "point you had already earned, handed back.")
+            f"You converted all {b0['games']} winning positions (+1.5 pawns or more) "
+            f"you reached — keeping that discipline as you face stronger opponents "
+            f"will pay off.")
+    else:
+        if b0 and b0.get("games"):
+            rationale.append(
+                f"You get winning positions plenty — +1.5 pawns or more in {b0['games']} of "
+                f"your games — but win only {b0['pct']}% of them. Your problem isn’t *getting* "
+                f"an advantage; it’s *closing it out*.")
+        rationale.append(
+            "Blowing won positions is the most rating-expensive mistake there is: it’s a full "
+            "point you had already earned, handed back.")
     steps = [
         "When you’re clearly winning, switch your mindset from ‘attack’ to ‘no "
         "counterplay’: before each move ask what your opponent wants, and stop it first.",

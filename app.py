@@ -17,7 +17,7 @@ from typing import Annotated, Dict, List, Literal, Optional, Type, TypeVar
 import chess
 import chess.engine
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from starlette.requests import ClientDisconnect
@@ -31,7 +31,7 @@ from chessstats.bulk import BulkQueue, DeepQueueFull, VisitorQueueFull
 from chessstats.cache import BoundedTTLCache
 from chessstats.chesscom import ChessComClient, ChessComError, ChessComSlow
 from chessstats.details import build_details, enrich_tips
-from chessstats.engine import TIMEOUT_MESSAGE, EngineAnalyzer, review_running
+from chessstats.engine import TIMEOUT_MESSAGE, EngineAnalyzer, _env_int, review_running
 from chessstats.motifs import CAUSES
 from chessstats.pgn import ParsedGame, parse_game
 from chessstats.positions import position_error as _fen_error
@@ -43,13 +43,6 @@ STATIC_DIR = BASE_DIR / "static"
 app = FastAPI(title="Chess Stats", version=__version__)
 log = logging.getLogger("chessstats.app")
 client = ChessComClient()
-
-
-def _env_int(name: str, default: int, lo: int = 1) -> int:
-    try:
-        return max(lo, int(os.environ.get(name, default)))
-    except ValueError:
-        return default
 
 
 # How many recent games to pre-warm with the engine in the background, and the
@@ -596,10 +589,6 @@ USERNAME_RE = r"^@?[A-Za-z0-9_-]{1,50}$"
 UCI_RE = r"^[a-h][1-8][a-h][1-8][qrbn]?$"
 
 
-def _profile_user(username: str) -> str:
-    return username.strip().lstrip("@").lower()
-
-
 @app.get("/api/trainer/due")
 def trainer_due(
     username: str = Query(..., min_length=1, max_length=51, pattern=USERNAME_RE),
@@ -608,7 +597,7 @@ def trainer_due(
     """The player's own mistakes that are due for review, focus habit first."""
     if not player_profile.enabled():
         return {"cards": [], "focus": None, "enabled": False}
-    uname = _profile_user(username)
+    uname = username.strip().lstrip("@").lower()
     cards = player_profile.due_cards(uname, limit=limit)
     return {
         "cards": [player_profile.card_view(c) for c in cards],
@@ -716,7 +705,7 @@ def trainer_answer(raw: bytes = Depends(_trainer_body)):
     stored with the card always counts. With Stockfish so does any move graded
     Good or better."""
     body = _parse_body(TrainerAnswer, raw)
-    uname = _profile_user(body.username)
+    uname = body.username.strip().lstrip("@").lower()
     card = player_profile.get_card(uname, body.card_id)
     if card is None:
         raise HTTPException(status_code=404, detail="No such card for this player.")

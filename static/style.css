@@ -100,7 +100,6 @@ a { color: var(--accent2); }
 .enginechk { color: var(--text2); font-size: 13px; display: flex; align-items: center; gap: 7px;
   padding: 8px 11px; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
 .enginechk input { accent-color: var(--accent); margin: 0; }
-.search button { padding: 10px 22px; font-size: 14px; }
 
 /* ===================== layout ===================== */
 main { max-width: 1120px; margin: 0 auto; padding: 22px 20px 70px; }
@@ -255,7 +254,6 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
   box-shadow: 0 0 0 4px rgba(255,255,255,.04); }
 .tipdot.high { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-soft); }
 .tipdot.medium { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); }
-.tipdot.low { background: var(--accent2); box-shadow: 0 0 0 4px var(--accent2-soft); }
 .tipbody { min-width: 0; }
 .tipbody .ts { font-weight: 600; font-size: 13.5px; margin-bottom: 4px; }
 .tipbody .tt { color: var(--muted); font-size: 13px; line-height: 1.55; }
@@ -293,7 +291,6 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
   letter-spacing: .1em; padding: 4px 11px; border-radius: 999px; }
 .tippri.high { background: var(--bad-soft); color: var(--bad); }
 .tippri.medium { background: var(--warn-soft); color: var(--warn); }
-.tippri.low { background: var(--accent2-soft); color: var(--accent2); }
 .tipsummary { font-size: 15px; line-height: 1.6; color: var(--text); }
 
 /* ===================== clickable affordances ===================== */
@@ -381,7 +378,6 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .res.loss { background: var(--bad-soft); color: var(--bad); }
 .gamerow .opn { color: var(--text); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gamerow .meta2 { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.gamerow button { padding: 6px 13px; font-size: 12.5px; }
 @media (max-width: 640px) {
   .gamerow { grid-template-columns: 28px 1fr auto; row-gap: 2px; }
   .gamerow .meta2 { grid-column: 2; grid-row: 2; white-space: normal; }
@@ -390,7 +386,7 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .colordot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px;
   border: 1px solid rgba(255,255,255,.35); vertical-align: 0; }
 .colordot.white { background: #f2f2f2; } .colordot.black { background: #15171c; }
-.showmore { display: block; width: 100%; margin-top: 12px; }
+.showmore { width: 100%; margin-top: 12px; }
 
 /* ===================== review overlay ===================== */
 .review { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column;
@@ -467,7 +463,6 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .boardtools { display: flex; align-items: center; justify-content: space-between; gap: 10px;
   width: var(--bs); max-width: 100%; align-self: flex-start; }
 .reviewleft .boardtools { margin-left: 24px; width: var(--bs); }
-.boardtools button { padding: 6px 11px; font-size: 12.5px; }
 .bsize { display: flex; align-items: center; gap: 8px; }
 .boardtools .bsize button { width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
@@ -523,13 +518,11 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .moveinfo .tag { font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
 .moveinfo .mibody { color: var(--text2); font-size: 13.5px; line-height: 1.6; }
 .moveinfo .line { color: var(--text); font-size: 13px; margin-top: 8px; }
-.moveinfo .line.hidden { display: none; }
-.moveinfo .line b { color: var(--accent); }
 .lnmv { display: inline-block; margin: 2px 1px; padding: 3px 8px; border-radius: 6px; cursor: pointer;
   background: var(--panel2); border: 1px solid var(--line); font-weight: 600; font-size: 12.5px; transition: all .12s; }
 .lnmv:hover { border-color: var(--accent2); color: var(--accent2); }
 .lnmv.on { background: var(--accent2); border-color: var(--accent2); color: #061426; }
-.linebtn { margin-top: 12px; padding: 7px 13px; font-size: 12.5px; }
+.linebtn { margin-top: 12px; }
 .board svg.arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
   z-index: 3; opacity: .85; }
 
@@ -617,14 +610,12 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .deckhints:empty { display: none; }
 .fbhead .tag.deckok { background: var(--good-soft); color: var(--good); }
 .fbhead .tag.deckmiss { background: var(--warn-soft); color: var(--warn); }
-#deckHint:disabled { opacity: .5; cursor: default; }
 .warnnote.unsaved { margin-bottom: 10px; }
 .focusnote { margin-bottom: 14px; }
 
 /* Progress kept in this browser: the player picker above the deck, and backup,
    restore and clear below it. */
 .playerpick { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; color: var(--muted); font-size: 13px; }
-.playerpick.hidden { display: none; }
 .playerpick select { background: var(--panel2); color: var(--text); border: 1px solid var(--line-strong);
   border-radius: 9px; padding: 9px 12px; font: inherit; font-size: 14px; min-width: 0; max-width: 100%; }
 .progressbox { margin: 14px 2px 0; }
@@ -721,8 +712,6 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
   box-shadow: inset 0 2px 5px rgba(0,0,0,.25), 0 4px 12px -6px rgba(69, 208, 138, .6);
 }
 
-/* keyboard focus ring for every button */
-button:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
 button:disabled, button[disabled] { opacity: .5; cursor: default; transform: none !important;
   filter: none !important; }
 

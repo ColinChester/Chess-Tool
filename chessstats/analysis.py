@@ -16,17 +16,12 @@ from __future__ import annotations
 
 import statistics
 from collections import Counter, defaultdict
-from dataclasses import asdict
 from typing import Dict, List, Optional
 
 import chess
 
 from .engine import CLAMP
 from .pgn import ParsedGame
-
-# A score on a 0-100 scale where 50 == "about average for this heuristic".
-Score = float
-
 
 def _clamp(x: float, lo: float = 0.0, hi: float = 100.0) -> float:
     return max(lo, min(hi, x))

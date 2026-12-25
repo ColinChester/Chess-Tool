@@ -41,7 +41,7 @@
     <button id="tabBoard" class="tab">Board</button>
   </nav>
 
-  <main id="main">
+  <main>
     <section id="empty" class="empty">
       <div class="emptymark" aria-hidden="true">♞&#xFE0E;</div>
       <h1>Find out what's really<br /><em>costing you games</em></h1>
@@ -135,7 +135,7 @@
         <div id="deckEmpty" class="deckempty hidden"></div>
         <div id="deckBody" class="drillbody hidden">
           <div class="drillleft">
-            <div id="dboard" class="board pboard"></div>
+            <div id="dboard" class="board"></div>
             <div class="boardtools" data-board="dboard"></div>
             <div id="deckTurn" class="drillturn"></div>
           </div>
@@ -184,7 +184,7 @@
         </div>
         <div class="drillbody">
           <div class="drillleft">
-            <div id="pboard" class="board pboard"></div>
+            <div id="pboard" class="board"></div>
             <div class="boardtools" data-board="pboard"></div>
             <div id="drillTurn" class="drillturn"></div>
           </div>
@@ -215,7 +215,7 @@
         </div>
         <div class="drillbody">
           <div class="drillleft">
-            <div id="sboard" class="board pboard"></div>
+            <div id="sboard" class="board"></div>
             <div id="sBrowse" class="browsebar hidden">
               <span id="sBrowseText" role="status"></span>
               <button id="sLive" type="button" class="btn-ghost">Back to current position</button>
@@ -305,7 +305,7 @@
         <h2 id="modalTitle"></h2>
         <div class="modalgrid">
           <div class="modalchart"><canvas id="modalCanvas"></canvas><p id="modalCanvasNote" class="chartnote hidden"></p><div id="modalExtra"></div></div>
-          <div class="modalside">
+          <div>
             <h4 id="modalInterpH">Interpretation</h4>
             <div id="modalInterp"></div>
             <h4 id="modalImproveH" class="mt">How to improve</h4>

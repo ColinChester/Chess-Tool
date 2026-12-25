@@ -932,10 +932,6 @@ def _tip_time(tip, sk, overall, details):
     return rationale, steps
 
 
-def _tip_flagging(tip, sk, overall, details):
-    return _tip_time(tip, sk, overall, details)
-
-
 def _tip_color(tip, sk, overall, details):
     side = tip.get("_side", "your weaker side")
     gap = tip.get("_gap", "")
@@ -964,7 +960,7 @@ _TIP_GEN = {
     "resourcefulness": _tip_resourcefulness,
     "endgames": _tip_endgames,
     "time_management": _tip_time,
-    "flagging": _tip_flagging,
+    "flagging": _tip_time,
     "color_balance": _tip_color,
 }
 

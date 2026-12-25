@@ -51,11 +51,6 @@ class BoundedTTLCache(Generic[V]):
             while len(self._data) > self.max_entries:
                 self._data.popitem(last=False)
 
-    def pop(self, key: Hashable, default: Any = None) -> Any:
-        with self._lock:
-            hit = self._data.pop(key, None)
-            return default if hit is None else hit[1]
-
     def __len__(self) -> int:
         with self._lock:
             return len(self._data)

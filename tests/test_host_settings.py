@@ -2,6 +2,8 @@
 fits a small host such as Render's free instance (see render.yaml)."""
 from pathlib import Path
 
+import yaml
+
 import chessstats.engine as engine_mod
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,8 +29,8 @@ def test_render_blueprint_uses_the_free_plan_and_small_engine_settings():
 
 
 def test_render_blueprint_deploys_only_after_ci_passes():
-    text = (ROOT / "render.yaml").read_text()
-    assert "autoDeployTrigger: checksPass" in text
+    config = yaml.safe_load((ROOT / "render.yaml").read_text())
+    assert config["services"][0]["autoDeployTrigger"] == "checksPass"
 
 
 def test_render_blueprint_caps_depth_and_queued_warm_runs():

@@ -204,11 +204,16 @@ def index():
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
+# Most recent games a report may request; /api/review re-fetches at most this
+# many on a cache miss so older games from a 120- or 200-game report stay reachable.
+MAX_REPORT_GAMES = 300
+
+
 @app.get("/api/report")
 def report(
     request: Request,
     username: str = Query(..., min_length=1),
-    limit: int = Query(60, ge=5, le=300),
+    limit: int = Query(60, ge=5, le=MAX_REPORT_GAMES),
     time_class: Optional[str] = Query(None, description="comma list: blitz,rapid,..."),
     engine: bool = Query(False, description="run optional Stockfish deep pass"),
 ):
@@ -508,7 +513,7 @@ def review(
     if raw is None:
         # Fallback: re-fetch the user's recent games and look for this uuid.
         try:
-            for g in client.recent_games(uname, limit=100):
+            for g in client.recent_games(uname, limit=MAX_REPORT_GAMES):
                 if g.get("uuid") == uuid:
                     raw = g
                     break
@@ -516,6 +521,8 @@ def review(
             raise HTTPException(status_code=404, detail=str(e))
         except ChessComSlow as e:
             raise HTTPException(status_code=504, detail=str(e))
+        except Exception as e:  # network etc.
+            raise HTTPException(status_code=502, detail=f"chess.com request failed: {e}")
     if raw is None:
         raise HTTPException(status_code=404, detail="Game not found for this user.")
 
@@ -892,7 +899,7 @@ def board_move(
     except Exception:
         raise HTTPException(status_code=422, detail="Could not read that move.")
     # Auto-promote to a queen if the player didn't specify a promotion piece.
-    if mv not in board.legal_moves and len(move) == 4:
+    if mv and mv.drop is None and mv not in board.legal_moves and len(move) == 4:
         promo = chess.Move.from_uci(move + "q")
         if promo in board.legal_moves:
             mv = promo

@@ -458,8 +458,8 @@ def test_game_review_waits_for_the_right_habit(visitor):
     reviews = []
     page.route("**/api/review*", lambda r: (reviews.append(r.request.url), r.fulfill(
         status=503, json={"detail": "no engine"})))
-    visitor.reports["alice"] = {**_report("Alice", _games(5, {"hung_piece": 1})),
-                                "time_class_filter": ["blitz", "rapid"]}
+    report = visitor.reports["alice"] = _report("Alice", _games(5, {"hung_piece": 1}))
+    report["meta"]["time_class_filter"] = ["blitz", "rapid"]
     _analyze(page, "Alice")
     held.wait(page)
     page.locator("#gameslist .gamerow button").first.click()

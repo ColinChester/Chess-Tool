@@ -1079,7 +1079,7 @@ async function openReview(uuid) {
     if (report && report.focusReady) await report.focusReady;
     if (run !== REVIEW_RUN) return;
     const focus = (report && report.focus_habit && report.focus_habit.key) || "";
-    const classes = ((report && report.time_class_filter) || []).join(",");
+    const classes = ((report && report.meta && report.meta.time_class_filter) || []).join(",");
     const r = await fetch(`/api/review?username=${encodeURIComponent(user)}&uuid=${encodeURIComponent(uuid)}`
       + (classes ? `&time_class=${encodeURIComponent(classes)}` : "")
       + (focus ? `&focus=${encodeURIComponent(focus)}` : ""));

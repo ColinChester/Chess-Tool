@@ -109,8 +109,10 @@ class ChessComClient:
         limit: int = 60,
         time_classes: Optional[List[str]] = None,
         rules: str = "chess",
+        until_uuid: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """Return up to `limit` of the player's most recent finished games.
+        """Return up to `limit` of the player's most recent finished games,
+        stopping early at the game `until_uuid` if it is one of them.
 
         Walks monthly archives newest-first until enough games are collected.
         Optionally filter by time_class (e.g. ['blitz','rapid']) and rules.
@@ -132,6 +134,6 @@ class ChessComClient:
                 if time_classes and g.get("time_class") not in time_classes:
                     continue
                 collected.append(g)
-                if len(collected) >= limit:
+                if len(collected) >= limit or (until_uuid and g.get("uuid") == until_uuid):
                     return collected
         return collected

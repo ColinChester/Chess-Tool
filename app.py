@@ -517,7 +517,8 @@ def review(
         # report's filter, since a filtered report reaches further back in time.
         classes = [c.strip() for c in time_class.split(",")] if time_class else None
         try:
-            for g in client.recent_games(uname, limit=MAX_REPORT_GAMES, time_classes=classes):
+            for g in client.recent_games(uname, limit=MAX_REPORT_GAMES, time_classes=classes,
+                                         until_uuid=uuid):
                 if g.get("uuid") == uuid:
                     raw = g
                     break

@@ -582,6 +582,8 @@ def practice_grade(
 
 # Grades that count as solving a trainer card when Stockfish judges the move.
 GOOD_CLASSES = ("Brilliant", "Best", "Excellent", "Good", "Book")
+CRASH_MESSAGE = ("Stockfish stopped before it could check that move, so your answer wasn't "
+                 "counted. Please try again.")
 USERNAME_RE = r"^@?[A-Za-z0-9_-]{1,50}$"
 UCI_RE = r"^[a-h][1-8][a-h][1-8][qrbn]?$"
 
@@ -626,7 +628,7 @@ def _grade_card(card: dict, uci: str) -> dict:
     """Grade a move for a mistake card (`fen`, `best_uci`, `best_san`, `what`):
     the part of the reply that doesn't depend on its schedule. The card's own
     engine move always counts. With Stockfish so does any move graded Good or
-    better. Raises 422 for an illegal move and 503 on a timeout."""
+    better. Raises 422 for an illegal move and 503 if Stockfish fails."""
     board = chess.Board(card["fen"])
     mv = _read_move(uci)
     if mv not in board.legal_moves and len(uci) == 4:
@@ -642,9 +644,10 @@ def _grade_card(card: dict, uci: str) -> dict:
     analyzer = EngineAnalyzer.create()
     graded = analyzer.grade_move(card["fen"], mv.uci(),
                                  depth=_search_depth(None, REVIEW_DEPTH)) if analyzer else None
-    if graded and graded.get("timed_out") and not is_answer:
+    if graded and graded.get("engine_failed") and not is_answer:
         # The move may well be good, so don't count it as a miss.
-        raise HTTPException(status_code=503, detail=TIMEOUT_MESSAGE)
+        raise HTTPException(status_code=503, detail=TIMEOUT_MESSAGE if graded.get("timed_out")
+                            else CRASH_MESSAGE)
     good = bool(graded) and graded.get("cls") in GOOD_CLASSES
     # The card's move comes from the report's search, which is shallower than
     # this one, so the two can disagree. The card told the player this move was

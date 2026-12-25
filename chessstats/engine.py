@@ -23,6 +23,7 @@ import os
 import shutil
 import threading
 from collections import deque
+from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -604,6 +605,8 @@ class EngineAnalyzer:
         error = None
         try:
             info = engine.analyse(board, self._chess_engine.Limit(depth=depth))
+        except CancelledError:      # it died before the search began
+            error = self._chess_engine.EngineTerminatedError("Stockfish stopped")
         except Exception as e:
             error = e
         finally:

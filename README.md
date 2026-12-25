@@ -321,8 +321,9 @@ Where an endpoint takes `depth` (8 to 20), it is lowered to the server's
 If Stockfish takes longer than `ENGINE_SEARCH_TIMEOUT` on a position, it is
 killed and `/api/review`, `/api/practice/grade`, `/api/board/move`,
 `/api/trainer/answer` and `/api/progress/answer` return 503 with a `detail` to show; the next request
-starts a new engine. A trainer card isn't rescheduled in that case. (If the
-answer is the card's stored engine move, it counts as correct without Stockfish.)
+starts a new engine. A trainer card isn't rescheduled in that case, or if
+Stockfish crashes, which is also a 503. (If the answer is the card's stored
+engine move, it counts as correct without Stockfish.)
 
 - `GET /api/report?username=NAME&limit=60&time_class=blitz,rapid&engine=false`
   → `overall_skill`, `skills[]`, `overall`, `details`, `games[]`, `tips[]`, `player`,

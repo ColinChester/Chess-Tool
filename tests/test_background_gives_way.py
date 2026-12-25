@@ -38,12 +38,26 @@ class Review:
         return self.code
 
 
-def test_background_run_stops_and_closes_its_engine(api, sf, monkeypatch):  # noqa: F811
+@pytest.fixture
+def open_review(api, sf, monkeypatch):  # noqa: F811
+    """Starts a Review, and ends it even if the test fails halfway."""
+    opened = []
+
+    def start(fails=False):
+        opened.append(Review(api, monkeypatch, fails))
+        return opened[-1]
+
+    yield start
+    for review in opened:
+        review.finish()
+
+
+def test_background_run_stops_and_closes_its_engine(api, sf, open_review, monkeypatch):  # noqa: F811
     closed = threading.Event()
     monkeypatch.setattr(FakeProcess, "quit", lambda self: closed.set())
     report(api, "a")
     assert sf.next_started() == "a-0"
-    review = Review(api, monkeypatch)
+    review = open_review()
     sf.gate("a").set()
     assert closed.wait(WAIT)
     drain()
@@ -53,10 +67,10 @@ def test_background_run_stops_and_closes_its_engine(api, sf, monkeypatch):  # no
 
 
 @pytest.mark.parametrize("fails,code", [(False, 200), (True, 503)])
-def test_background_runs_carry_on_after_the_review(api, sf, monkeypatch, fails, code):  # noqa: F811
+def test_background_runs_carry_on_after_the_review(api, sf, open_review, fails, code):  # noqa: F811
     report(api, "a")
     sf.next_started()
-    review = Review(api, monkeypatch, fails)
+    review = open_review(fails)
     sf.gate("a").set()
     drain()
     assert review.finish() == code
@@ -66,11 +80,27 @@ def test_background_runs_carry_on_after_the_review(api, sf, monkeypatch, fails, 
     assert sf.order == ["a-0", "a-1"]
 
 
-def test_deep_report_is_not_cut_short_by_a_review(api, sf, monkeypatch):  # noqa: F811
+def test_deep_report_is_not_cut_short_by_a_review(api, sf, open_review):  # noqa: F811
     report(api, "a", deep=True)
     assert sf.next_started() == "a-0"
-    review = Review(api, monkeypatch)
+    review = open_review()
     sf.gate("a").set()
     drain()
     assert sf.order == ["a-0", "a-1"]
+    assert review.finish() == 200
+
+
+def test_no_background_run_starts_during_a_review(api, sf, open_review):  # noqa: F811
+    """Neither one that was already waiting nor one for a new report."""
+    report(api, "a")
+    sf.next_started()
+    report(api, "b")
+    assert status(api, "b")["state"] == "queued"
+    review = open_review()
+    for user in "abc":
+        sf.gate(user).set()
+    drain()
+    report(api, "c")
+    drain()
+    assert sf.order == ["a-0"]
     assert review.finish() == 200

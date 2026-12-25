@@ -173,8 +173,8 @@ de-duplicated per user, and writes to the same per-game cache as the deep pass. 
 shares one limit with Deep reports (`DEEP_JOB_WORKERS`) and makes way for them: a run
 stops after its current game when a Deep report is waiting, and is skipped if too many
 runs are queued. It also stops when someone opens a game review, so that the review
-gets the CPU; ticking **Deep** analyses the games it didn't reach. The badge is hidden
-when nothing is being analysed.
+gets the CPU, and no run starts during one; ticking **Deep** analyses the games it
+didn't reach. The badge is hidden when nothing is being analysed.
 
 ### Hybrid design — statistical now, engine optional
 

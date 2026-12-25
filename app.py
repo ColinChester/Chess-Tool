@@ -142,9 +142,9 @@ def _warm_async(username: str, parsed: List[ParsedGame]) -> None:
     """Fill the engine cache for a user's recent games in a background thread,
     regardless of whether the deep pass was requested. Cheap if already cached.
 
-    Only an optimisation, so it's skipped when too many runs are waiting, and
-    a run stops after the game in progress when a Deep job needs its slot or
-    someone opens a game review."""
+    Only an optimisation, so it's skipped when too many runs are waiting or a
+    game review is running, and a run stops after the game in progress when a
+    Deep job needs its slot or someone opens a review."""
     if EngineAnalyzer.create() is None:
         return
     uname = username.lower()
@@ -162,7 +162,8 @@ def _warm_async(username: str, parsed: List[ParsedGame]) -> None:
             _WARMING[uname] = "running"
         try:
             analyzer = EngineAnalyzer.create(depth=ENGINE_DEPTH, max_games=WARM_THRESHOLD)
-            if analyzer is not None:
+            # Checked here too, because analyze() always does its first game.
+            if analyzer is not None and not review_running():
                 analyzer.analyze(
                     parsed, should_stop=lambda: _BULK.deep_waiting() or review_running())
         except Exception:
@@ -292,7 +293,7 @@ def report(
     result = _build_report(ctx, {}, now)
 
     # Always pre-warm the engine cache in the background (even if Deep is off),
-    # so a later deep analysis / review returns quickly.
+    # so a later deep analysis returns quickly.
     _warm_async(username, parsed)
 
     _CACHE.set(cache_key, result)

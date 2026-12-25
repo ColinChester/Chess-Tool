@@ -82,15 +82,17 @@ def test_nothing_is_closed_when_no_new_engine_is_needed(host, monkeypatch):
     assert host.log == ["open bulk", "close bulk", "open review"]
 
 
-@pytest.mark.parametrize("began", [0, 121])
-def test_engine_in_use_is_never_closed(host, monkeypatch, began):
-    """Even if one search has lasted longer than the idle time (`began`)."""
+@pytest.mark.parametrize("long_search", [False, True])
+def test_engine_in_use_is_never_closed(host, monkeypatch, long_search):
+    """Even if a search has lasted longer than the idle time."""
     host.grade()
+    idle_for(monkeypatch, 121)
     searching, go_on = threading.Event(), threading.Event()
 
     def on_search(n):
         if not searching.is_set():
-            idle_for(monkeypatch, began)
+            if long_search:
+                idle_for(monkeypatch, 121)
             searching.set()
             assert go_on.wait(WAIT)
 
@@ -100,11 +102,12 @@ def test_engine_in_use_is_never_closed(host, monkeypatch, began):
     assert searching.wait(WAIT)
     bulk = threading.Thread(target=host.bulk, daemon=True)
     bulk.start()
-    if began:                                       # it waits for its turn first
+    if long_search:                                 # it waits for its turn first
         while not engine._SHARED_LOCK.waiting:
             assert bulk.is_alive()
-    else:
+    else:                                           # starting a search counted as use
         bulk.join(WAIT)
+        assert not bulk.is_alive()
     assert "close review" not in host.log
     go_on.set()
     grader.join(WAIT)

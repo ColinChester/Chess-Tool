@@ -359,6 +359,12 @@ def test_opening_tip_does_not_blame_opening_when_line_has_no_evals():
     assert "mistakes happen" not in tips[0]["text"]
 
 
+def test_opening_tip_says_the_centipawn_loss_is_for_whole_games():
+    games = [game("g1", "win", opening="Italian Game", plies=40)]
+    tip = openings_detail(games, {"g1": _eval_with_losses("g1", [(2, 300)])})["specific_tips"][0]
+    assert "(avg centipawn loss 40.0 across these games)" in tip["text"]
+
+
 def test_opening_tip_does_not_call_a_big_lead_roughly_level():
     games = [game("g1", "win", opening="Italian Game", plies=40)]
     ev = _eval_with_losses("g1", [(22, 250)], endgame_entry_ply=35)

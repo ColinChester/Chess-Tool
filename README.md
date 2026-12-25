@@ -339,7 +339,8 @@ engine move, it counts as correct without Stockfish.)
   and there is also `progress_facts` (see below).
   Also kicks off background engine pre-warming for the user.
   One report reads at most about 50 MB of games from chess.com, roughly the last 12,000
-  played, and skips the rest if a single month is over 20 MB. If it stops there before
+  played, and skips the rest if a single month is over 20 MB (a `502` if that is the
+  newest month). If it stops there before
   finding enough games, `meta.searched_back_to` is the oldest month it read (`"2024-03"`)
   and the page says so; otherwise it is `null`.
   With `engine=true` and games still to analyse, this is the statistical report

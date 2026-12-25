@@ -333,7 +333,7 @@ def _build_report(ctx: dict, evals: dict, now: float) -> dict:
         "games_analyzed": len(parsed),
         "engine_games": len(evals),
         "requested_limit": ctx["limit"],
-        "searched_back_to": ctx["searched_back_to"],
+        "searched_back_to": ctx.get("searched_back_to"),
         "time_class_filter": ctx["classes"],
         "engine_available": EngineAnalyzer.create() is not None,
         "generated_at": int(now),

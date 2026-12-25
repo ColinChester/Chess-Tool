@@ -23,12 +23,15 @@ class FakeChessCom:
 
     def __init__(self):
         self.months, self.asked = {}, []
+        self.plain_bytes = self.sent = 0        # month replies of this size; how much went out
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 path = self.path.removeprefix("/pub/player/alice")
                 fake.asked.append(path)
+                if path.startswith("/games/20") and fake.plain_bytes:
+                    return self.send_plain()
                 if path == "/games/archives":
                     data = {"archives": [f"{fake.url}/player/alice/games/{m}" for m in fake.months]}
                 elif path.startswith("/games/"):
@@ -43,6 +46,17 @@ class FakeChessCom:
                 try:
                     self.wfile.write(body)
                 except OSError:         # the client stopped reading
+                    pass
+
+            def send_plain(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(fake.plain_bytes))
+                self.end_headers()
+                try:
+                    while fake.sent < fake.plain_bytes:
+                        self.wfile.write(b" " * 65536)
+                        fake.sent += 65536
+                except OSError:
                     pass
 
             def log_message(self, *args):
@@ -129,6 +143,13 @@ def test_newest_month_too_large_is_a_clear_error(site, api, monkeypatch):
     r = report(api)
     assert r.status_code == 502
     assert "too large" in r.json()["detail"]
+
+
+def test_too_large_reply_is_dropped_while_it_downloads(site, api, monkeypatch):
+    site.months, site.plain_bytes = {"2026/01": []}, 64 * 2**20
+    monkeypatch.setattr(chesscom, "MAX_REPLY_BYTES", 20_000)
+    assert report(api).status_code == 502
+    assert 0 < site.sent < site.plain_bytes / 2     # some is on its way in socket buffers
 
 
 def test_looking_up_a_review_has_the_same_limit(site, api, monkeypatch):

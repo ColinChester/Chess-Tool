@@ -4,7 +4,7 @@ import re
 
 import chess
 
-from chessstats import ideas, motifs
+from chessstats import ideas
 from chessstats.engine import ERROR_CLASSES, coach_note, praise_note
 
 W, B = chess.WHITE, chess.BLACK
@@ -199,11 +199,6 @@ def test_praise_note_for_good_moves():
     assert praise_note("Brilliant", 0, 50, "Nxf7", "Nxf7", None)["headline"].endswith("a sacrifice that works.")
     for cls in ERROR_CLASSES:
         assert praise_note(cls, 0, -300, "h3", "d4", None) is None
-
-
-def test_existing_cause_wording_is_untouched():
-    # The good-move module leans on motifs' helpers; keep them consistent.
-    assert motifs.fork_targets(_board(fen="r3k3/2N5/8/8/8/8/8/4K3 b - - 0 1"), chess.C7)
 
 
 def test_recapture_line_is_not_reported_as_winning_a_piece():

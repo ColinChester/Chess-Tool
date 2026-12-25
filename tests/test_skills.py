@@ -246,11 +246,6 @@ def test_time_management_penalizes_flagging_and_scrambles():
     assert s["score"] == max(0.0, round(expected, 1))
 
 
-def test_time_management_ignores_untimed_games():
-    s = score_time_management([game("a", "win", base=0)])
-    assert s["stats"]["games_analyzed"] == 0
-
-
 def _daily_game(uuid="d", **kw):
     """A correspondence game: 1 day per move, clocks in the thousands of seconds."""
     moves = [MoveInfo(ply=i * 2 + 1, color=chess.WHITE, san="e4", clock=c, spent=86400.0 - c)

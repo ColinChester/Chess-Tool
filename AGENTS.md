@@ -14,7 +14,10 @@ Setup: follow "Setup & run" in `README.md`. Then:
 - Run the app: `.venv/bin/python app.py`, then open http://127.0.0.1:8000
 - Run all tests, with no setup needed beyond `uv`: `python3 tools/run_tests.py`.
   It uses six processes, keeps the Mac awake, stops a test that hangs and says if
-  the Mac slept during the run. Don't split the suite by hand.
+  the Mac slept during the run. Don't split the suite by hand. Run one full suite
+  at a time, because each peaks at about 3.6 GB of memory.
+- If a test fails, run its file again with `-n 0`. If it passes there, report it as
+  failing only in parallel; don't dismiss it.
 - Run one test file: add its path, e.g. `tests/test_pgn.py`. Any pytest argument
   works; `-n 0` uses one process.
 - Browser tests (`tests/browser/`) skip locally unless Chromium is installed

@@ -81,6 +81,8 @@ def test_move_handles_castling(client):
 
 @pytest.mark.parametrize("params,status,detail", [
     ({"fen": START, "move": "e2e5"}, 422, "That isn't a legal move here."),
+    ({"fen": START, "move": "0000"}, 422, "That isn't a legal move here."),
+    ({"fen": START, "move": "P@e4"}, 422, "That isn't a legal move here."),
     ({"fen": START, "move": "zzzz"}, 422, "Could not read that move."),
     ({"fen": "garbage fen string", "move": "e2e4"}, 422, "Could not read that position."),
     ({"fen": "8/8/8/8/8/8/8/4K3 w - - 0 1", "move": "e1e2"}, 422, "Black needs a king."),

@@ -35,8 +35,11 @@ def _base_increment(time_control: str) -> tuple[int, int]:
         except (ValueError, IndexError):
             return (0, 0)
     if "+" in time_control:
-        base, inc = time_control.split("+", 1)
-        return (int(base), int(inc))
+        try:
+            base, inc = time_control.split("+", 1)
+            return (int(base), int(inc))
+        except ValueError:
+            return (0, 0)
     try:
         return (int(time_control), 0)
     except ValueError:

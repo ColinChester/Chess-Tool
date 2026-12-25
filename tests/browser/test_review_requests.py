@@ -7,8 +7,8 @@ from playwright.sync_api import expect
 
 from .test_report import _make_report, _submit_username
 
-# Checks both kings: 2...Bb4+, 3...Bxd2+ and 7. Qxf7+.
-GAME = "d4 e6 c4 Bb4+ Bd2 Bxd2+ Qxd2 Nc6 e4 Nge7 Qf4 O-O Qxf7+ Rxf7".split()
+# White is checked by 2...Bb4+ and 3...Bxd2+, and mated by 5...Qc1#.
+GAME = "d4 e6 c4 Bb4+ Bd2 Bxd2+ Qxd2 Qg5 Qa5 Qc1#".split()
 
 
 def _moves():

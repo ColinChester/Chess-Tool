@@ -19,7 +19,7 @@ v --shots /tmp/chess-verify
 ```
 
 It needs Stockfish (`brew install stockfish`) and Playwright's Chromium (see `AGENTS.md`). It tests both
-progress modes with the live site's engine settings in about 25 seconds, prints PASS or
+progress modes with the live site's engine settings at once in about 15 seconds, prints PASS or
 FAIL for each check, and exits 1 on any failure. `--mode browser` tests only what the
 live site uses.
 

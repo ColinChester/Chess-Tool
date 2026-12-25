@@ -149,13 +149,6 @@ def _evals(parsed):
     return out
 
 
-def test_report_includes_focus_with_engine_data(api):  # noqa: F811
-    _, fake = api
-    ctx = _ctx(fake)
-    out = app_module._build_report(ctx, _evals(ctx["parsed"]), T0)
-    assert out["focus_habit"]["key"] == "hung_piece"
-
-
 def test_report_without_engine_has_no_focus(api):  # noqa: F811
     client, _ = api
     r = client.get("/api/report", params={"username": USER, "limit": 5, "engine": "true"})

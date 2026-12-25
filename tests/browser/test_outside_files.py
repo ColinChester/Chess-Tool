@@ -62,6 +62,7 @@ def test_report_works_before_chartjs_arrives_and_then_gets_its_charts(slow_page)
     for canvas in CHARTS:
         expect(page.locator(f"#{canvas}")).to_be_visible()
         expect(page.locator(f"#{canvas}Note")).to_be_hidden()
+    assert page.evaluate("Chart.defaults.elements.bar.borderRadius") == 6    # styled like the page
     assert sorted(page.evaluate("drawn")) == ["modalCanvas", "overallGauge", "radar", "rating"]
 
     # The charts drawn late are cleaned up like any other.

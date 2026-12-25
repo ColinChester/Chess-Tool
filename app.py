@@ -93,6 +93,7 @@ async def rate_limit(request, call_next):
 # bound as more usernames are looked up. Least recently used entries go first.
 REPORT_CACHE_MAX = _env_int("REPORT_CACHE_MAX", 100)
 GAMES_CACHE_MAX = _env_int("GAMES_CACHE_MAX", 50)
+GAMES_CACHE_GAMES = _env_int("GAMES_CACHE_GAMES", 3000)
 # How many bulk engine jobs (Deep reports and warm runs together) may run at
 # once. At most DEEP_QUEUE_MAX extra Deep jobs wait, DEEP_QUEUE_PER_VISITOR of
 # them for the same visitor, with at most WARM_QUEUE_MAX warm runs behind them.
@@ -105,8 +106,10 @@ WARM_QUEUE_MAX = _env_int("WARM_QUEUE_MAX", 4, lo=0)
 _CACHE: BoundedTTLCache[dict] = BoundedTTLCache(REPORT_CACHE_MAX, ttl=600)
 
 # Recently-fetched raw games per user, so /api/review and the warmer can find a
-# game's PGN without re-hitting chess.com. Value: ({uuid: raw}, [parsed]).
-_GAMES: BoundedTTLCache[tuple] = BoundedTTLCache(GAMES_CACHE_MAX, ttl=1800)
+# game's PGN without re-hitting chess.com. Value: ({uuid: raw}, [parsed]), with
+# only the first WARM_THRESHOLD parsed. A raw game takes about 6 KB, a parsed one 20.
+_GAMES: BoundedTTLCache[tuple] = BoundedTTLCache(
+    GAMES_CACHE_MAX, ttl=1800, max_weight=GAMES_CACHE_GAMES, weigh=lambda entry: len(entry[0]))
 
 # Background Deep report jobs, keyed by job id. Value: a status dict. Jobs that
 # are waiting or running are kept in _ACTIVE_JOBS, which the queue's limits keep
@@ -245,17 +248,21 @@ def report(
         except Exception:
             continue
 
+    searched_back_to = getattr(raw_games, "searched_back_to", None)
     if not parsed:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No analyzable standard-chess games found for '{username}'.",
-        )
+        detail = f"No analyzable standard-chess games found for '{username}'."
+        if searched_back_to:
+            detail += (f" The search only went back to {searched_back_to}, because this "
+                       "account has so many games.")
+        raise HTTPException(status_code=404, detail=detail)
 
     # Remember the raw games so the review endpoint can fetch a PGN cheaply.
-    _GAMES.set(username.lower(), ({g.get("uuid", ""): g for g in raw_games}, parsed))
+    _GAMES.set(username.lower(), ({g.get("uuid", ""): g for g in raw_games},
+                                  parsed[:WARM_THRESHOLD]))
 
     ctx = {"username": username, "profile": profile, "stats": stats,
-           "parsed": parsed, "classes": classes}
+           "parsed": parsed, "classes": classes,
+           "searched_back_to": searched_back_to}
 
     # Deep pass: run Stockfish when requested and available (cached per game).
     # If every game is already cached this is instant, so answer directly.
@@ -316,6 +323,7 @@ def _build_report(ctx: dict, evals: dict, now: float) -> dict:
     result["meta"] = {
         "games_analyzed": len(parsed),
         "engine_games": len(evals),
+        "searched_back_to": ctx.get("searched_back_to"),
         "time_class_filter": ctx["classes"],
         "engine_available": EngineAnalyzer.create() is not None,
     }

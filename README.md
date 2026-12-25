@@ -291,6 +291,7 @@ server, set it to `server`; what browsers have saved stays there.
 | `CHESSCOM_CONTACT` | *(unset)* | Email or URL put in the User-Agent sent to chess.com, which asks API users to identify themselves. **Set this before hosting publicly.** |
 | `REPORT_CACHE_MAX` | `100` | Most finished reports kept in memory (least recently used dropped first; 10 min TTL). |
 | `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
+| `GAMES_CACHE_GAMES` | `3000` | Most games kept that way for all users together, at about 6 KB each. |
 | `DEEP_JOB_WORKERS` | `1` | Bulk Stockfish jobs that may run at once, counting Deep reports and background pre-warming together. Extra Deep jobs queue, ahead of any pre-warming. |
 | `DEEP_QUEUE_MAX` | `8` | Deep reports that may wait for a free slot (at least 1). When that many are waiting, a new request still gets the statistical report, with a message to try Deep again shortly. |
 | `DEEP_QUEUE_PER_VISITOR` | `4` | How many of those may be waiting for the same visitor (at least 1). Visitors are told apart as for the rate limits, so set `RATE_LIMIT_TRUSTED_PROXIES` correctly. |
@@ -337,6 +338,11 @@ engine move, it counts as correct without Stockfish.)
   without engine data). With `PROGRESS_STORE=browser`, `focus_habit` is always `null`
   and there is also `progress_facts` (see below).
   Also kicks off background engine pre-warming for the user.
+  One report reads at most about 50 MB of games from chess.com, roughly the last 12,000
+  played, and skips the rest if a single month is over 20 MB (a `502` if that is the
+  newest month). If it stops there before
+  finding enough games, `meta.searched_back_to` is the oldest month it read (`"2024-03"`)
+  and the page says so; otherwise it is `null`.
   With `engine=true` and games still to analyse, this is the statistical report
   plus `meta.deep`: `{job, status, total, cached}`, to follow with
   `/api/deep-job`. If the Deep queue is full, `meta.deep` is instead

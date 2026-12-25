@@ -1,4 +1,6 @@
 """chess.com can be slow or flaky: the client waits longer and retries once."""
+import json
+
 import pytest
 import requests
 
@@ -10,8 +12,14 @@ class _Resp:
         self.status_code = status
         self._payload = payload or {"ok": True}
 
-    def json(self):
-        return self._payload
+    def iter_content(self, size):
+        yield json.dumps(self._payload).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -22,7 +30,7 @@ def _client(monkeypatch, outcomes):
     c = chesscom.ChessComClient()
     calls = []
 
-    def fake_get(url, timeout):
+    def fake_get(url, timeout, stream):
         calls.append(timeout)
         out = outcomes.pop(0)
         if isinstance(out, Exception):

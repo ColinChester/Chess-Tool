@@ -1390,16 +1390,19 @@ function retrySquareClick(sq) {
 }
 
 async function gradeRetry(k, uci) {
+  const retry = RETRY, review = REVIEW;
   $("retryFb").innerHTML = `<div class="loading" style="padding:10px"><div class="spinner"></div>Checking…</div>`;
   try {
     const r = await fetch(`/api/practice/grade?fen=${encodeURIComponent(k.fen_before)}&move=${uci}`
       + `&beginner=${REVIEW && REVIEW.beginner ? "true" : "false"}`);
+    if (!retry || RETRY !== retry || REVIEW !== review) return;
     const g = await r.json();
+    if (!retry || RETRY !== retry || REVIEW !== review) return;
     if (!r.ok) { $("retryFb").innerHTML = `<div class="warnnote">${esc(g.detail || "That move isn't legal here.")}</div>`; return; }
     drawArrows([{ from: uci.slice(0, 2), to: uci.slice(2, 4), color: "#6ea8df" }]);
     const good = ["Brilliant", "Best", "Excellent", "Good", "Book"].includes(g.cls);
     if (good) {
-      RETRY.done = true;
+      retry.done = true;
       $("retryFb").innerHTML = `<div class="okbanner">✓ <b>${esc(g.played_san)}</b> works (${esc(g.cls.toLowerCase())}).
         ${g.played_uci === k.best_uci ? "That's the engine's top choice." : `The engine's top choice was ${esc(k.best_san)}.`}</div>
         ${g.praise ? praiseHtml(g.praise) : ""}`;
@@ -1409,6 +1412,7 @@ async function gradeRetry(k, uci) {
         <div class="hintsm" style="margin-top:6px">Try another move, or press “Show what happened”.</div>`;
     }
   } catch (e) {
+    if (!retry || RETRY !== retry || REVIEW !== review) return;
     $("retryFb").innerHTML = `<div class="warnnote">⚠ ${esc(e.message)}</div>`;
   }
 }
@@ -1436,13 +1440,15 @@ $("navNext").onclick = () => gotoPly(REVIEW_PLY + 1);
 $("navLast").onclick = () => gotoPly(REVIEW ? REVIEW.moves.length : 0);
 document.addEventListener("keydown", (e) => {
   if ($("review").classList.contains("hidden")) return;
+  if (e.key === "Escape") { closeReview(); return; }
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
   if (e.key === "ArrowLeft") { gotoPly(REVIEW_PLY - 1); e.preventDefault(); }
   else if (e.key === "ArrowRight") { gotoPly(REVIEW_PLY + 1); e.preventDefault(); }
-  else if (e.key === "Escape") closeReview();
 });
 
 /* ===================== early/mid-game practice ===================== */
-let P_DRILLS = [], P_IDX = 0, P_SEL = null, P_DONE = false, P_FLIP = false;
+let P_DRILLS = [], P_IDX = 0, P_SEL = null, P_DONE = false, P_BUSY = false, P_FLIP = false;
 let P_ARROWS = [], P_LAST = null;   // what the drill board shows after a graded move
 let P_SCORE = { good: 0, total: 0 };
 let P_ENGINE_OK = true, practiceLoaded = false;
@@ -1495,16 +1501,29 @@ function startDrills(drills) {
   loadDrill(0);
 }
 
-function fenPieces(fen) {
-  const map = {}, rows = fen.split(" ")[0].split("/");
+function parseFenBoard(fen) {
+  const rows = fen.trim().split(/\s+/)[0].split("/");
+  if (rows.length !== 8) return null;
+  const map = {};
   for (let r = 0; r < 8; r++) {
+    if (/\d\d/.test(rows[r])) return null;
     let file = 0; const rank = 8 - r;
     for (const ch of rows[r]) {
-      if (/\d/.test(ch)) file += +ch;
-      else { map["abcdefgh"[file] + rank] = ch; file++; }
+      if (/[1-8]/.test(ch)) file += +ch;
+      else if (/[pnbrqkPNBRQK]/.test(ch)) {
+        if (file >= 8) return null;
+        map["abcdefgh"[file] + rank] = ch; file++;
+      } else {
+        return null;
+      }
     }
+    if (file !== 8) return null;
   }
   return map;
+}
+
+function fenPieces(fen) {
+  return parseFenBoard(fen) || {};
 }
 
 // Draws a clickable practice board. Defaults to the drill board; the mistake
@@ -1525,7 +1544,7 @@ function renderPBoard(fen, flip, opts = {}) {
 }
 
 function loadDrill(i) {
-  P_IDX = i; P_SEL = null; P_DONE = false; P_ARROWS = []; P_LAST = null;
+  P_IDX = i; P_SEL = null; P_DONE = false; P_BUSY = false; P_ARROWS = []; P_LAST = null;
   const d = P_DRILLS[i];
   P_FLIP = d.side === "black";
   drawDrillBoard();
@@ -1550,7 +1569,7 @@ function drawDrillBoard() {
 BOARD_REDRAW.pboard = drawDrillBoard;
 
 function pSquareClick(sq) {
-  if (P_DONE || !P_ENGINE_OK) return;
+  if (P_DONE || P_BUSY || !P_ENGINE_OK) return;
   const d = P_DRILLS[P_IDX];
   const map = fenPieces(d.fen);
   const sideWhite = d.side === "white";
@@ -1568,6 +1587,7 @@ function pSquareClick(sq) {
 
 async function submitDrill(uci) {
   const d = P_DRILLS[P_IDX];
+  P_BUSY = true;
   $("drillFeedback").innerHTML = `<div class="loading" style="padding:14px"><div class="spinner"></div>Grading…</div>`;
   try {
     const r = await fetch(`/api/practice/grade?fen=${encodeURIComponent(d.fen)}&move=${uci}`);
@@ -1593,6 +1613,8 @@ async function submitDrill(uci) {
     $("drillNext").textContent = P_IDX >= P_DRILLS.length - 1 ? "Restart ↻" : "Next position ›";
   } catch (e) {
     $("drillFeedback").innerHTML = `<div class="warnnote">⚠ ${esc(e.message)}</div>`;
+  } finally {
+    P_BUSY = false;
   }
 }
 
@@ -2152,8 +2174,10 @@ async function loadDeck(force = false) {
     if (d.enabled === false) { deckMessage("Your mistake deck is turned off on this server."); return; }
     D_CARDS = d.cards || [];
     if (!D_CARDS.length) {
-      deckMessage(d.saved ? "No cards are due right now. The ones you've answered come back on their schedule."
-        : DECK_EMPTY);
+      deckMessage(d.saved > 0
+        ? "No cards are due right now. The ones you've answered come back on their schedule."
+        : d.saved === 0 ? DECK_EMPTY
+        : "No cards are due right now. If you already have a deck, answered cards come back on their schedule; otherwise play and analyze a few games with Deep analysis on to build one.");
       return;
     }
     loadCard(0);
@@ -2727,7 +2751,9 @@ function bindSandbox() {
   $("sFenLoad").onclick = () => {
     const f = $("sFenIn").value.trim();
     if (!f) return;
-    S_MAP = fenPieces(f);
+    const map = parseFenBoard(f);
+    if (!map) { sNote("⚠ That isn't a valid FEN."); return; }
+    S_MAP = map;
     const side = f.split(/\s+/)[1];
     if (side === "w" || side === "b") $("sSideSel").value = side;
     renderSBoard();

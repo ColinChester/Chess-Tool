@@ -4,7 +4,7 @@ import re
 
 import chess
 
-from chessstats import ideas, motifs
+from chessstats import ideas
 from chessstats.engine import ERROR_CLASSES, coach_note, praise_note
 
 W, B = chess.WHITE, chess.BLACK

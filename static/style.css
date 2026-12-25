@@ -67,7 +67,7 @@ a { color: var(--accent2); }
 :focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
 
 .hidden { display: none !important; }
-.mt { margin-top: 22px; }
+.mt, .modalcard h4.mt { margin-top: 22px; }
 
 /* ===================== topbar ===================== */
 .topbar {
@@ -83,7 +83,7 @@ a { color: var(--accent2); }
   font-size: 22px; color: var(--accent-ink); font-family: "Segoe UI Symbol", "DejaVu Sans", "Noto Sans Symbols 2", "Apple Symbols", serif;
   background: linear-gradient(135deg, #6ee7a8, var(--accent) 55%, #22a565);
   box-shadow: 0 6px 18px -6px rgba(69, 208, 138, .6); }
-.brand span { color: var(--text); }
+.brand span:not(.brandmark) { color: var(--text); }
 .brand span em { font-style: normal; color: var(--accent); }
 
 .search { display: flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap; }
@@ -469,7 +469,7 @@ h3 { margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--text); }
 .reviewleft .boardtools { margin-left: 24px; width: var(--bs); }
 .boardtools button { padding: 6px 11px; font-size: 12.5px; }
 .bsize { display: flex; align-items: center; gap: 8px; }
-.bsize button { width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1;
+.boardtools .bsize button { width: 30px; height: 30px; padding: 0; font-size: 16px; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
 
 /* size slider: same look in Chrome, Safari and Firefox */

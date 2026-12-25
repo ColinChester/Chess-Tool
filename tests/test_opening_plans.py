@@ -86,6 +86,15 @@ def test_a_modern_variation_is_not_a_modern_defense():
 
 @pytest.mark.parametrize("key", [
     "King's Gambit", "Queen's Gambit", "Queen's Gambit Declined", "Bishop's Opening", "Van't Kruijs",
-    "Italian Game Hungarian", "English"])
+    "Italian Game Hungarian", "English", "Vienna", "Scotch", "Four Knights", "Slav"])
 def test_an_opening_with_opposite_aims_has_advice_for_each_side(key):
     assert _plan(ADDRESS[key], "White") != _plan(ADDRESS[key], "Black")
+
+
+@pytest.mark.parametrize("phrase", [
+    "you're scoring", "your evals", "your losses", "the leak comes later",
+])
+def test_opening_plans_do_not_claim_unmeasured_results(phrase):
+    for key, plans in PLANS.items():
+        for side, text in plans.items():
+            assert phrase not in text.lower(), f"{key} ({side}) claims {phrase!r}"

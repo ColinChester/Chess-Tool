@@ -161,7 +161,7 @@ def score_openings(games: List[ParsedGame], evals=None) -> Dict:
     worst = min(played, key=lambda f: f["score_pct"], default=None)
 
     stats = {
-        "distinct_openings": len(played),
+        "distinct_openings": len(families),
         "best_opening": best,
         "worst_opening": worst,
         "top_families": families[:8],

@@ -5,7 +5,7 @@ import re
 import chess
 
 from chessstats import ideas
-from chessstats.engine import ERROR_CLASSES, coach_note, praise_note
+from chessstats.engine import ERROR_CLASSES, _explain_all, coach_note, praise_note
 
 W, B = chess.WHITE, chess.BLACK
 
@@ -206,3 +206,47 @@ def test_recapture_line_is_not_reported_as_winning_a_piece():
     ex = _ex(b, "Qxf3", "dxe5", eval_cp=150)
     assert keys(ex)[0] == "recapture"
     assert ex["outcome"] is None
+
+
+def test_castling_with_check_is_not_described_as_discovered_attack():
+    b = _board(fen="5k2/8/8/8/8/8/8/4K2R w K - 0 1")
+    ex = _ex(b, "O-O+")
+    assert "discovered_attack" not in keys(ex)
+    assert "check" in keys(ex)
+    assert "uncovers" not in ex["because"]
+    assert "opens the line" not in ex["because"]
+
+
+def test_explain_all_mate_distance_matches_played_and_best():
+    # 1.Re8+ Bf8 2.Qxf8# is forced mate in 2.
+    b = _board(fen="6k1/5ppp/8/2b5/8/Q7/8/4R2K w - - 0 1")
+    best_pv = _line(b, "Re8+", "Bf8", "Qxf8#")
+    played_best, _, _ = _explain_all(
+        b, best_pv[0], best_pv[0], best_pv, best_pv[1:],
+        pov=W, before_mover=10000, after_mover=10000,
+        mate_before=2, mate_after=1, error=False)
+    blunder = b.parse_san("Kg2")
+    after_blunder = b.copy()
+    after_blunder.push(blunder)
+    reply_pv = _line(after_blunder, "Bxa3")
+    _, _, missed_best = _explain_all(
+        b, blunder, best_pv[0], best_pv, reply_pv,
+        pov=W, before_mover=10000, after_mover=-500,
+        mate_before=2, mate_after=None, error=True)
+    assert played_best["ideas"][0]["facts"]["mate_in"] == 1
+    assert missed_best["ideas"][0]["facts"]["mate_in"] == 1
+    assert "next move" in missed_best["because"]
+
+    # When White's blunder allows Black a forced mate in 2, reply_ex describes
+    # Black's first move as mating on the next move (mate_in=1), not 2.
+    b2 = _board(fen="4r2k/8/q7/8/2B5/8/5PPP/6K1 w - - 0 1")
+    bl2 = b2.parse_san("Kh1")
+    after_bl2 = b2.copy()
+    after_bl2.push(bl2)
+    opp_mate = _line(after_bl2, "Re1+", "Bf1", "Qxf1#")
+    _, reply_ex, _ = _explain_all(
+        b2, bl2, b2.parse_san("Bxa6"), _line(b2, "Bxa6"), opp_mate,
+        pov=W, before_mover=500, after_mover=-10000,
+        mate_before=None, mate_after=-2, error=True)
+    assert reply_ex["ideas"][0]["facts"]["mate_in"] == 1
+    assert "next move" in reply_ex["because"]

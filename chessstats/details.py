@@ -92,16 +92,14 @@ GENERAL_PLAN = ("apply the universal opening rules here — develop every minor 
                 "early, and contest the center before launching anything.")
 OPENING_PLANS = [
     ("Sicilian", {
-        "w": "you're scoring fine out of the opening — the leak comes later. Commit to ONE "
-             "anti-Sicilian system and learn its plan: Open Sicilian (d4, then a kingside "
-             "pawn storm with f3/g4 or piece play) or the calmer Alapin (2.c3, aiming for d4) "
-             "or Closed (Nc3, g3, f4). Random moves get punished — have a concrete plan.",
+        "w": "commit to ONE anti-Sicilian system and learn its plan: Open Sicilian (d4, then a "
+             "kingside pawn storm with f3/g4 or piece play) or the calmer Alapin (2.c3, aiming "
+             "for d4) or Closed (Nc3, g3, f4). Random moves get punished — have a concrete plan.",
         "b": "know your variation's thematic break (...d5 or ...b5) and play for it; Sicilians "
              "punish slow, planless moves — every move needs a purpose."}),
     ("Petrov", {
         "w": "against the Petrov don't expect a knockout — take a small, lasting edge: develop, "
-             "castle, and use your extra central space (d4) patiently. Your evals say you're "
-             "already on top out of the opening, so the work is in converting, not the opening.",
+             "castle, and use your extra central space (d4) patiently.",
         "b": "after ...Nxe4 retreat the knight in time, complete development, and stay solid — "
              "the Petrov rarely loses by force, only by drifting."}),
     ("Philidor", {
@@ -148,16 +146,25 @@ OPENING_PLANS = [
              "patience and piece improvement are the whole point of the Ruy.",
         "b": "answer the pin with ...a6/...b5 to gain queenside space, reroute via ...Na5–c4 or "
              "...Nd7–f8–g6, then break with ...d5."}),
-    ("Vienna", {"any": "use the f4 break for the attack, but castle before you open the f-file."}),
-    ("Scotch", {"any": "complete development after the d4 break; don't grab the e-pawn at the "
-                       "cost of king safety."}),
+    ("Vienna", {
+        "w": "use the f4 break for the attack, but castle before you open the f-file.",
+        "b": "counter the f4 break in the center with ...d5, develop rapidly, and castle before "
+             "White opens the f-file."}),
+    ("Scotch", {
+        "w": "complete development after the d4 break; keep your pieces active rather than "
+             "chasing pawns at the cost of king safety.",
+        "b": "after ...exd4, develop quickly (...Bc5 or ...Nf6), challenge the e4-pawn or strike "
+             "with ...d5, and castle before opening the center."}),
     ("King's Gambit", {
         "w": "stop ...Qh4+ with an early Nf3, develop with Bc4 and d4, and castle so your rook "
              "works on the f-file — your own king is the one you've exposed.",
         "b": "if you take the gambit pawn, give it back at the right moment for fast "
              "development, and tuck your king away before attacking."}),
-    ("Four Knights", {"any": "play for the d4 break and keep pieces on the board — don't trade "
-                             "into a dull, dead-equal position; you want winning chances."}),
+    ("Four Knights", {
+        "w": "play for the d4 break and keep pieces on the board — don't trade into a dull, "
+             "dead-equal position; you want winning chances.",
+        "b": "meet it actively with ...Bb4 (or a timely ...d5 once developed) and castle early — "
+             "don't drift into a passive copycat game."}),
     ("Queen's Gambit Declined", {
         "w": "develop with Nc3, Nf3 and Bg5 or Bf4 before e3 shuts that bishop in, then either "
              "trade on d5 and push b4–b5 on the queenside, or prepare the e4 break.",
@@ -172,8 +179,11 @@ OPENING_PLANS = [
              "then use your extra center pawn to push e4.",
         "b": "if you take on c4 don't try to hold the pawn — give it back for ...c5 and free "
              "development."}),
-    ("Slav", {"any": "develop the c8-bishop to f5 or g4 BEFORE ...e6, then ...dxc4 and ...b5 to "
-                     "keep the pawn with tempo."}),
+    ("Slav", {
+        "w": "develop solidly with Nc3, Nf3 and e3, watch for ...dxc4 followed by ...b5, and aim "
+             "to contest the center with e4 or undermine queenside expansion with a4.",
+        "b": "develop the c8-bishop to f5 or g4 BEFORE ...e6, then ...dxc4 and ...b5 to keep the "
+             "pawn with tempo."}),
     ("London", {"w": "watch the ...c5 + ...Qb6 hit on b2 (answer with Nc3/Qb3 or c3), and look "
                      "for the e4 break to bring the position to life.",
                 "b": "hit it early with ...c5 and ...Qb6 pressuring b2, and trade off the "
@@ -268,8 +278,9 @@ def _specific_opening_tip(color: str, row: dict, sub: List[ParsedGame], evals, m
     obs = f"You score {score_pct:.0f}% with it."
     if evals:
         _stage, worst, acpl = _stage_errors(sub, evals)
+        has_errors = acpl is not None and any(v["b"] or v["m"] for v in _stage.values())
         cpl_txt = f" (avg centipawn loss {acpl} there)" if acpl is not None else ""
-        if m15 is not None and m15 >= 0.3 and score_pct < 50:
+        if m15 is not None and m15 >= 0.3 and score_pct < 50 and has_errors:
             obs = (f"You actually come out of it fine — about {m15:+.1f} pawns at move 15 — "
                    f"then fall apart: most of your errors in this line land in the {worst}"
                    f"{cpl_txt}. The opening isn't the problem; the plan *after* it is.")
@@ -277,8 +288,13 @@ def _specific_opening_tip(color: str, row: dict, sub: List[ParsedGame], evals, m
             obs = (f"You're already {m15:+.1f} pawns down by move 15 — you're playing the "
                    f"moves in the wrong order. Re-drill the first 8–10 moves until they're "
                    f"automatic, because you keep starting the middlegame on the back foot.")
-        else:
-            lead = f"Roughly level out of the opening ({m15:+.1f} pawns); " if m15 is not None else ""
+        elif has_errors:
+            if m15 is None:
+                lead = ""
+            elif m15 >= 0.3:
+                lead = f"Ahead out of the opening ({m15:+.1f} pawns at move 15); "
+            else:
+                lead = f"Roughly level out of the opening ({m15:+.1f} pawns); "
             obs = (f"{lead}your results here hinge on the {worst}, where most of your "
                    f"mistakes happen{cpl_txt}.")
     text = (f"Your most-played {color} opening is the {name} — {n} games, {win:.0f}% wins "
@@ -524,7 +540,7 @@ def tactics_detail(games: List[ParsedGame], evals: Dict[str, "object"]) -> Dict:
         interp.append(_bad("Comparison with opponents",
             f"You blunder more than your opponents on average "
             f"({user['blunders']} vs {opp['blunders']} blunders/game)."))
-    worst_stage = max(stage, key=lambda s: stage[s]["blunders"] + stage[s]["mistakes"])
+    worst_stage = max(stage, key=lambda s: stage[s]["blunders"] * 2 + stage[s]["mistakes"])
     interp.append(_neut("Where it goes wrong",
         f"Most of your errors happen in the {worst_stage}. Average centipawn loss: "
         f"{user['avg_cpl']}."))
@@ -705,10 +721,17 @@ def _tip_tactics(tip, sk, overall, details):
     adv0 = adv[0] if adv else None
     score = sk.get("tactics", {}).get("score")
 
+    comparable = [s["score"] for k, s in sk.items()
+                  if s.get("score") is not None
+                  and (k != "time_management" or (s.get("stats") or {}).get("games_analyzed"))]
+    is_lowest = score is not None and bool(comparable) and score == min(comparable)
+
     rationale = []
     if blun is not None:
+        lead = (f"Tactics is your lowest skill at {score}/100." if is_lowest
+                else f"Your Tactics score is {score}/100.")
         rationale.append(
-            f"Tactics is your lowest skill at {score}/100. Across your analyzed games "
+            f"{lead} Across your analyzed games "
             f"Stockfish counted an average of {blun} blunders and {mist} mistakes per "
             f"game (avg centipawn loss {cpl}), and most of them happen in the {worst}.")
         rationale.append(
@@ -727,7 +750,7 @@ def _tip_tactics(tip, sk, overall, details):
             f"The pattern behind it: your most common mistake is “{top['label'].lower()}”, "
             f"{top['count']} times in your last {top['games']} analyzed games. That's one habit "
             f"away from fixed: {top['ask'][0].lower()}{top['ask'][1:]}")
-    if adv0 and adv0.get("games"):
+    if adv0 and adv0.get("games") and (adv0.get("pct") or 0) < 100:
         rationale.append(
             f"It compounds downstream: you reached a winning position in {adv0['games']} "
             f"games but converted only {adv0['pct']}% — usually a single tactic thrown away.")
@@ -799,14 +822,20 @@ def _tip_advantage(tip, sk, overall, details):
     b = (details.get("advantage_capitalization") or {}).get("buckets") or []
     b0 = b[0] if b else None
     rationale = []
-    if b0 and b0.get("games"):
+    if b0 and b0.get("games") and (b0.get("pct") or 0) >= 100:
         rationale.append(
-            f"You get winning positions plenty — +1.5 pawns or more in {b0['games']} of "
-            f"your games — but win only {b0['pct']}% of them. Your problem isn’t *getting* "
-            f"an advantage; it’s *closing it out*.")
-    rationale.append(
-        "Blowing won positions is the most rating-expensive mistake there is: it’s a full "
-        "point you had already earned, handed back.")
+            f"You converted all {b0['games']} winning positions (+1.5 pawns or more) "
+            f"you reached — keeping that discipline as you face stronger opponents "
+            f"will pay off.")
+    else:
+        if b0 and b0.get("games"):
+            rationale.append(
+                f"You get winning positions plenty — +1.5 pawns or more in {b0['games']} of "
+                f"your games — but win only {b0['pct']}% of them. Your problem isn’t *getting* "
+                f"an advantage; it’s *closing it out*.")
+        rationale.append(
+            "Blowing won positions is the most rating-expensive mistake there is: it’s a full "
+            "point you had already earned, handed back.")
     steps = [
         "When you’re clearly winning, switch your mindset from ‘attack’ to ‘no "
         "counterplay’: before each move ask what your opponent wants, and stop it first.",

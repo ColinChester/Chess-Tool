@@ -123,7 +123,7 @@ def test_openings_best_and_worst_need_three_games():
              + [game(f"s{i}", "loss", opening="Sicilian Defense") for i in range(3)]
              + [game("x", "loss", opening="London System")])
     stats = score_openings(games)["stats"]
-    assert stats["distinct_openings"] == 2
+    assert stats["distinct_openings"] == 3
     assert stats["best_opening"]["name"] == "Italian Game"
     assert stats["worst_opening"]["name"] == "Sicilian Defense"
 
@@ -326,3 +326,107 @@ def test_analyze_returns_all_six_skills_in_range():
     assert out["overall"]["current_streak"] == {"type": "win", "length": 2}
     assert out["engine_used"] is False
     assert len(out["tips"]) >= 3
+
+
+# --- Advice wording matches the data ---------------------------------------
+
+def _eval_with_losses(uuid, losses, endgame_entry_ply=None, cpl=40.0):
+    """Build a GameEval whose White moves drop by the given centipawn amounts.
+    `losses` is a list of (ply_index, loss_cp) for even plies (White moves)."""
+    max_ply = max(p for p, _ in losses) + 2
+    curve = [0] * (max_ply + 1)
+    loss_map = dict(losses)
+    cur = 0
+    for i in range(max_ply):
+        if i in loss_map:
+            cur -= loss_map[i]
+        curve[i + 1] = cur
+    return GameEval(uuid=uuid, user_color="white", user_cpl=cpl,
+                    user_eval_curve=curve, endgame_entry_ply=endgame_entry_ply)
+
+
+def test_opening_tip_does_not_blame_opening_when_line_has_no_evals():
+    games = [game("it", "win", opening="Italian Game"),
+             game("sc", "loss", opening="Sicilian Defense")]
+    # Only the Sicilian game was analysed; Italian has no eval at all.
+    evals = {"sc": _eval_with_losses("sc", [(2, 300)])}
+    tips = openings_detail(games, evals)["specific_tips"]
+    assert len(tips) == 1
+    assert "hinge on the opening" not in tips[0]["text"]
+    assert "mistakes happen" not in tips[0]["text"]
+
+
+def test_opening_tip_does_not_call_a_big_lead_roughly_level():
+    games = [game("g1", "win", opening="Italian Game", plies=40)]
+    ev = _eval_with_losses("g1", [(22, 250)], endgame_entry_ply=35)
+    ev.move15_eval = 290
+    tips = openings_detail(games, {"g1": ev})["specific_tips"]
+    assert len(tips) == 1
+    text = tips[0]["text"]
+    assert "roughly level" not in text.lower()
+    assert "+2.9" in text
+
+
+def test_tactics_panel_and_tip_agree_on_worst_phase():
+    # Opening: 3 mistakes (sum=3, weighted=3). Middlegame: 2 blunders (sum=2, weighted=4).
+    losses = [(0, 120), (2, 120), (4, 120),   # opening: 3 mistakes
+              (22, 250), (24, 250),           # middlegame: 2 blunders
+              (40, 0)]                        # stretch game length to ~42 plies
+    ev = _eval_with_losses("g1", losses, endgame_entry_ply=40)
+    ev.user_blunders = 2
+    ev.user_mistakes = 3
+    games = [game("g1", "loss")]
+    evals = {"g1": ev}
+    details = build_details(games, evals)
+    panel_text = " ".join(i["text"] for i in details["tactics"]["interpretation"])
+    tips = [{"key": "tactics", "skill": "Tactics", "score": 20.0, "text": ""}]
+    skills = [{"key": "tactics", "label": "Tactics", "score": 20.0, "stats": {}}]
+    enriched = enrich_tips(tips, skills, {}, details)
+    tip_text = " ".join(enriched[0]["rationale"])
+    assert "middlegame" in panel_text
+    assert "middlegame" in tip_text
+
+
+def test_tip_tactics_does_not_claim_lowest_when_another_skill_is_lower():
+    ev = _eval_with_losses("g1", [(22, 250)])
+    ev.user_blunders = 1
+    ev.user_mistakes = 0
+    details = build_details([game("g1", "loss")], {"g1": ev})
+    skills = [
+        {"key": "openings", "label": "Openings", "score": 10.0, "stats": {}},
+        {"key": "tactics", "label": "Tactics", "score": 40.0, "stats": {}},
+    ]
+    tips = [{"key": "tactics", "skill": "Tactics", "score": 40.0, "text": ""}]
+    rationale = " ".join(enrich_tips(tips, skills, {}, details)[0]["rationale"])
+    assert "lowest skill" not in rationale.lower()
+
+    # When Tactics truly IS the lowest skill, keep saying so.
+    skills_lowest = [
+        {"key": "openings", "label": "Openings", "score": 60.0, "stats": {}},
+        {"key": "tactics", "label": "Tactics", "score": 40.0, "stats": {}},
+    ]
+    rationale_lowest = " ".join(enrich_tips(
+        [{"key": "tactics", "skill": "Tactics", "score": 40.0, "text": ""}],
+        skills_lowest, {}, details)[0]["rationale"])
+    assert "Tactics is your lowest skill at 40.0/100." in rationale_lowest
+
+
+def test_tips_do_not_say_only_100_percent():
+    ev = _eval_with_losses("g1", [(22, 250)])
+    ev.user_blunders = 1
+    ev.user_mistakes = 0
+    details = build_details([game("g1", "win")], {"g1": ev})
+    details["advantage_capitalization"]["buckets"] = [
+        {"label": "+1.5", "games": 4, "wins": 4, "pct": 100.0},
+    ]
+    skills = [{"key": "tactics", "label": "Tactics", "score": 30.0, "stats": {}},
+              {"key": "advantage_capitalization", "label": "Advantage capitalization",
+               "score": 90.0, "stats": {}}]
+    t_tip = enrich_tips(
+        [{"key": "tactics", "skill": "Tactics", "score": 30.0, "text": ""}],
+        skills, {}, details)[0]
+    a_tip = enrich_tips(
+        [{"key": "advantage_capitalization", "skill": "Advantage", "score": 90.0, "text": ""}],
+        skills, {}, details)[0]
+    assert "converted only 100" not in " ".join(t_tip["rationale"])
+    assert "win only 100" not in " ".join(a_tip["rationale"])

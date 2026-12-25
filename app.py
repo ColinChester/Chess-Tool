@@ -498,6 +498,8 @@ def review(
     depth: Optional[int] = Query(None, ge=8, le=20),
     focus: Optional[str] = Query(None, max_length=40,
                                  description="cause key of the player's focus habit"),
+    time_class: Optional[str] = Query(None, max_length=100,
+                                      description="the report's filter: blitz,rapid,..."),
 ):
     """Move-by-move engine review of a single game."""
     uname = username.strip().lstrip("@").lower()
@@ -511,9 +513,11 @@ def review(
     if entry and uuid in entry[0]:
         raw = entry[0][uuid]
     if raw is None:
-        # Fallback: re-fetch the user's recent games and look for this uuid.
+        # Fallback: re-fetch the user's recent games and look for this uuid. With the
+        # report's filter, since a filtered report reaches further back in time.
+        classes = [c.strip() for c in time_class.split(",")] if time_class else None
         try:
-            for g in client.recent_games(uname, limit=MAX_REPORT_GAMES):
+            for g in client.recent_games(uname, limit=MAX_REPORT_GAMES, time_classes=classes):
                 if g.get("uuid") == uuid:
                     raw = g
                     break

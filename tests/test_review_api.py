@@ -46,3 +46,18 @@ def test_review_finds_older_game_after_cache_expires(review_api, monkeypatch):
     assert r.status_code == 200
     assert r.json()["uuid"] == "g-199"
     assert seen_limits and all(lim <= 300 for lim in seen_limits)
+
+
+def test_review_finds_a_filtered_reports_game_behind_many_others(review_api, monkeypatch):
+    games = [dict(raw_game(), uuid=f"b-{i}", time_class="bullet") for i in range(400)]
+    games.append(dict(raw_game(), uuid="r-0", time_class="rapid"))
+
+    class MixedClient:
+        def recent_games(self, username, limit=60, time_classes=None):
+            return [g for g in games
+                    if not time_classes or g["time_class"] in time_classes][:limit]
+
+    monkeypatch.setattr(app_module, "client", MixedClient())
+    r = review_api.get("/api/review", params={
+        "username": "alice", "uuid": "r-0", "time_class": "blitz, rapid"})
+    assert r.status_code == 200 and r.json()["uuid"] == "r-0"

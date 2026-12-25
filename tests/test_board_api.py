@@ -1,15 +1,6 @@
 """The Board tab's endpoints (/api/board/validate and /api/board/move)."""
 import chess
 import pytest
-from fastapi.testclient import TestClient
-
-import app as app_module
-
-
-@pytest.fixture
-def client():
-    return TestClient(app_module.app)
-
 
 START = chess.STARTING_FEN
 FOOLS_MATE_SETUP = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2"

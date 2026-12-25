@@ -62,7 +62,6 @@ def _load(page, status, reply, user: str = "testplayer") -> None:
     status.reply = reply
     before = status.count
     _submit_username(page, user)
-    page.wait_for_function("() => true")
     for _ in range(50):
         if status.count > before:
             break

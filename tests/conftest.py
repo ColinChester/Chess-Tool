@@ -69,6 +69,13 @@ def raw_game(pgn: str = SCHOLARS_MATE_PGN, *, white="alice", black="bob",
     return g
 
 
+@pytest.fixture
+def client():
+    import app as app_module
+    from fastapi.testclient import TestClient
+    return TestClient(app_module.app)
+
+
 @pytest.fixture(autouse=True)
 def fresh_rate_limits(monkeypatch):
     """Each test starts with empty rate-limit budgets at the default limits."""

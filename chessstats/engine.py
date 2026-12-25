@@ -32,6 +32,7 @@ from typing import Callable, Dict, List, Optional
 import chess
 
 from . import ideas, motifs
+from .cache import BoundedTTLCache
 from .pgn import ParsedGame
 from .positions import position_error
 
@@ -131,6 +132,26 @@ try:
     threading._register_atexit(_close_shared_engine)
 except AttributeError:  # Python < 3.9
     atexit.register(_close_shared_engine)
+
+# What Stockfish said in recent reviews, so opening one again needs no new
+# searches. Keyed by (moves, depth), because they describe only the positions: both
+# players share them, and the words are written anew for each request.
+# Value: {ply: (centipawns, mate, line)}, filled in as each search finishes, so a
+# second request for a game still being reviewed carries on from there. The line
+# is kept as text, which takes far less memory than Move objects.
+_REVIEW_EVALS: BoundedTTLCache[dict] = BoundedTTLCache(100, ttl=1800)
+_REVIEW_EVALS_LOCK = threading.Lock()
+
+
+def _review_evals(moves: List[chess.Move], depth: int) -> dict:
+    key = (" ".join(m.uci() for m in moves), depth)
+    with _REVIEW_EVALS_LOCK:
+        known = _REVIEW_EVALS.get(key)
+        if known is None:
+            known = {}
+            _REVIEW_EVALS.set(key, known)
+        return known
+
 
 # Centipawn-loss thresholds for classifying a move (chess.com / Lichess-ish).
 INACCURACY = 50
@@ -886,6 +907,7 @@ class EngineAnalyzer:
         pvs: List[List[chess.Move]] = []
         # The engine is taken per position, not per game, so a move being graded
         # waits for one search instead of a whole review.
+        known = _review_evals(moves, depth)
         board = chess.Board()
         for i in range(n + 1):
             if board.is_game_over():
@@ -897,15 +919,21 @@ class EngineAnalyzer:
                 best_move.append(None)
                 pvs.append([])
             else:
-                with self._shared_engine() as engine:
-                    info = self._search(engine, board, depth)
-                white_score = info["score"].white()
-                sc = white_score.score(mate_score=CLAMP)
-                white_eval.append(int(sc) if sc is not None else 0)
-                white_mate.append(white_score.mate())
-                pv = list(info.get("pv", []))
+                if i not in known:
+                    with self._shared_engine() as engine:
+                        # Another request for this game may have searched it meanwhile.
+                        if i not in known:
+                            info = self._search(engine, board, depth)
+                            white_score = info["score"].white()
+                            sc = white_score.score(mate_score=CLAMP)
+                            known[i] = (int(sc) if sc is not None else 0, white_score.mate(),
+                                        " ".join(m.uci() for m in info.get("pv", [])[:6]))
+                cp, mate, line = known[i]
+                pv = [chess.Move.from_uci(m) for m in line.split()]
+                white_eval.append(cp)
+                white_mate.append(mate)
                 best_move.append(pv[0] if pv else None)
-                pvs.append(pv[:6])
+                pvs.append(pv)
             if i < n:
                 board.push(moves[i])
 

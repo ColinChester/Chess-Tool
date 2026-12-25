@@ -34,9 +34,11 @@ def _client(monkeypatch, outcomes):
     return c, calls
 
 
-def test_waits_longer_than_twenty_seconds():
-    c = chesscom.ChessComClient()
-    connect, read = c.timeout
+def test_waits_longer_than_twenty_seconds(monkeypatch):
+    c, calls = _client(monkeypatch, [_Resp()])
+    c._get("https://x")
+    assert len(calls) == 1
+    connect, read = calls[0]
     assert read >= 60
 
 

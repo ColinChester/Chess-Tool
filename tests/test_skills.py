@@ -104,12 +104,15 @@ def test_openings_panel_skips_games_that_ended_before_move_15():
 
 def test_openings_panel_averages_each_colour_and_opening_separately():
     games = [game("w", "win"), game("w2", "win"),  # w2 has no eval
-             game("b", "win", color=chess.BLACK, plies=7, opening="Sicilian Defense")]
-    evals = {"w": GameEval(move15_eval=80), "b": GameEval(move15_eval=1000)}
+             game("b", "loss", color=chess.BLACK, plies=30, opening="French Defense"),
+             game("b_short", "win", color=chess.BLACK, plies=7, opening="Sicilian Defense")]
+    evals = {"w": GameEval(move15_eval=80), "b": GameEval(move15_eval=-40),
+             "b_short": GameEval(move15_eval=1000)}
     d = openings_detail(games, evals)
-    assert d["move15"] == {"both": 0.8, "white": 0.8, "black": None}
+    assert d["move15"] == {"both": 0.2, "white": 0.8, "black": -0.4}
     assert d["white_openings"][0]["move15"] == 0.8
-    assert d["black_openings"][0]["move15"] is None
+    black_by_name = {row["name"]: row["move15"] for row in d["black_openings"]}
+    assert black_by_name == {"French Defense": -0.4, "Sicilian Defense": None}
 
 
 def test_openings_panel_explains_when_no_game_reached_move_15():

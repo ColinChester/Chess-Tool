@@ -75,6 +75,8 @@ Python 3.11 is the version used by CI and the Docker image.
   such as `.claude/settings.json`.
 - Keep a PR to one topic. Run the full test suite on its final commit and report
   the result.
+- To check whether a test is flaky, repeat its file, not the whole suite. Run the
+  suite again only after the code changes, or if the Mac slept during the run.
 - When another agent may be working at the same time, use a separate worktree
   and stay within the files your task names.
 
@@ -84,3 +86,7 @@ Python 3.11 is the version used by CI and the Docker image.
   branches hold work that was never merged.
 - Give a reviewer the original brief, the base and head commits, and the
   `git diff` command to run. Pasting the diff is slow.
+- Tell a reviewer which commit the full suite passed on. GitHub runs it on that commit
+  too, so the reviewer should read that result, then run the tests for the changed
+  code and any probes of their own. They should run the full suite only if there is
+  no passing result for that commit.

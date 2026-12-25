@@ -13,13 +13,8 @@ from .test_report import _make_report, _submit_username
 TICK_MS = 4000
 
 
-def _old(cached: int, *, warming: bool, total: int = 10, available: bool = True) -> dict:
-    """A response without `state`, as the server on main sends it."""
-    return {"available": available, "total": total, "cached": cached, "warming": warming}
-
-
 def _new(state: str, cached: int = 0, total: int = 10) -> dict:
-    """A response with `state` (PR #22)."""
+    """A response with `state`."""
     return {"available": state in ("running", "ready"), "state": state,
             "warming": state == "running", "total": total, "cached": cached}
 
@@ -76,43 +71,25 @@ def _load(page, status, reply, user: str = "testplayer") -> None:
     page.wait_for_timeout(40)
 
 
-IDLE = [
-    pytest.param(_new("idle", 3), id="state"),
-    pytest.param(_old(3, warming=False), id="no-state"),
-    pytest.param(_old(0, warming=False, total=0), id="no-state-no-games"),
-]
-
-
-@pytest.mark.parametrize("reply", IDLE)
-def test_polling_stops_when_nothing_is_running(page, status, reply):
-    _load(page, status, reply)
+def test_polling_stops_when_nothing_is_running(page, status):
+    _load(page, status, _new("idle", 3))
     assert status.ticks(8) == 2     # three checks in all, counting the one on load
     expect(page.locator("#warmbadge")).to_be_hidden()
 
 
-@pytest.mark.parametrize("reply", [
-    pytest.param(_new("unavailable", total=0), id="state"),
-    pytest.param(_old(0, warming=False, total=0, available=False), id="no-state"),
-])
-def test_polling_stops_at_once_without_an_engine(page, status, reply):
-    _load(page, status, reply)
+def test_polling_stops_at_once_without_an_engine(page, status):
+    _load(page, status, _new("unavailable", total=0))
     assert status.ticks(3) == 0
     expect(page.locator("#warmbadge")).to_be_hidden()
 
 
-@pytest.mark.parametrize("reply", [
-    pytest.param(_new("running", 3), id="state"),
-    pytest.param(_old(3, warming=True), id="no-state"),
-])
-def test_polling_continues_while_running_and_stops_when_ready(page, status, reply):
-    _load(page, status, reply)
+def test_polling_continues_while_running_and_stops_when_ready(page, status):
+    _load(page, status, _new("running", 3))
     assert status.ticks(10) == 10
     badge = page.locator("#warmbadge")
     expect(badge).to_contain_text("3/10")
 
-    status.reply = {**reply, "available": True, "cached": 10, "warming": False}
-    if "state" in reply:
-        status.reply["state"] = "ready"
+    status.reply = {**_new("ready", 10), "available": True}
     assert status.ticks(1) == 1
     expect(badge).to_contain_text("ready for all 10")
     assert status.ticks(5) == 0
@@ -134,13 +111,9 @@ def test_polling_continues_while_queued(page, status):
     expect(page.locator("#warmbadge")).to_contain_text("1/10")
 
 
-@pytest.mark.parametrize("idle, running", [
-    pytest.param(_new("idle"), _new("running", 1), id="state"),
-    pytest.param(_old(0, warming=False), _old(1, warming=True), id="no-state"),
-])
-def test_run_that_starts_just_after_the_report_is_noticed(page, status, idle, running):
-    _load(page, status, idle)
-    status.reply = running
+def test_run_that_starts_just_after_the_report_is_noticed(page, status):
+    _load(page, status, _new("idle"))
+    status.reply = _new("running", 1)
     status.ticks(1)
     expect(page.locator("#warmbadge")).to_contain_text("1/10")
     assert status.ticks(10) == 10

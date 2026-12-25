@@ -213,8 +213,7 @@ function render(d) {
     `${m.engine_available && !d.engine_used ? " · Stockfish available (tick “Deep” for engine metrics)" : ""}` +
     ` · data from the chess.com public API.`;
   // record card -> win-rate detail
-  const rc = $("recordCard");
-  if (rc) rc.onclick = () => openDetail("win_rate");
+  $("recordCard").onclick = () => openDetail("win_rate");
 }
 
 function renderPlayer(p, overall) {
@@ -348,7 +347,7 @@ const FOCUS_STATUS = {
   steady: ["Holding steady", "steady"], worse: ["Needs attention", "worse"],
   graduated: ["Graduated", "graduated"],
 };
-function fmtRate(r) { return r === null || r === undefined ? "—" : (+r).toFixed(2).replace(/\.?0+$/, "") || "0"; }
+function fmtRate(r) { return r === null || r === undefined ? "—" : (+r).toFixed(2).replace(/\.?0+$/, ""); }
 
 function renderFocus(f) {
   const box = $("focusHabit");
@@ -632,11 +631,11 @@ const DETAIL_RENDER = {
   },
 
   advantage_capitalization(d, canvas) {
-    bucketChart(canvas, d.buckets, "won", "% of advantages converted to wins", COLORS.good,
+    bucketChart(canvas, d.buckets, "% of advantages converted to wins", COLORS.good,
       (b) => `+${b.threshold}`);
   },
   resourcefulness(d, canvas) {
-    bucketChart(canvas, d.buckets, "saved", "% of bad positions saved (win/draw)", COLORS.accent2,
+    bucketChart(canvas, d.buckets, "% of bad positions saved (win/draw)", COLORS.accent2,
       (b) => `${b.threshold}`);
   },
 
@@ -720,7 +719,7 @@ const DETAIL_RENDER = {
   },
 };
 
-function bucketChart(canvas, buckets, field, title, color, labeler) {
+function bucketChart(canvas, buckets, title, color, labeler) {
   mkChart(canvas, {
     type: "bar",
     data: {
@@ -789,11 +788,11 @@ function stopStatusPolling() {
 }
 
 // What a status reply means: "ready", "active" (queued or running), "idle" or
-// "unavailable" (no engine). Servers without `state` only say `warming`.
+// "unavailable" (no engine).
 function statusPhase(s) {
-  if (s.state === "unavailable" || (!s.state && !s.available)) return "unavailable";
+  if (s.state === "unavailable") return "unavailable";
   if (s.state === "ready" || (s.total > 0 && s.cached >= s.total)) return "ready";
-  if (s.state ? s.state === "queued" || s.state === "running" : s.warming) return "active";
+  if (s.state === "queued" || s.state === "running") return "active";
   return "idle";
 }
 
@@ -1234,22 +1233,23 @@ function gotoPly(ply) {
   renderMoveInfo(m);
 }
 
+const noteRow = (label, text, cls) => text
+  ? `<div class="cline ${esc(cls)}"><span class="clabel">${esc(label)}</span><span>${esc(text)}</span></div>` : "";
+
 // Three-line coaching for a costly move (what happened / what you missed /
 // next time ask), built from the server's verified facts.
 function coachHtml(c) {
   if (!c) return "";
-  const row = (label, text, cls) => text
-    ? `<div class="cline ${esc(cls)}"><span class="clabel">${esc(label)}</span><span>${esc(text)}</span></div>` : "";
   const cause = c.cause_label
     ? `<span class="ccause ${c.kind === "process" ? "process" : "content"}">${esc(c.cause_label)}</span>` : "";
   const also = (c.also || []).map((a) => `<span class="ccause also">${esc(a)}</span>`).join("");
   return `<div class="coach">
       <div class="chead">${cause}${also}<span class="cswing">${esc(c.swing || "")}</span></div>
-      ${row("What happened", c.what || c.headline, "what")}
-      ${row("Why it hurts", c.why, "why")}
-      ${row("What you missed", c.missed, "missed")}
-      ${row("Why it's better", c.better, "better")}
-      ${row("Next time, ask", c.ask, "ask")}
+      ${noteRow("What happened", c.what || c.headline, "what")}
+      ${noteRow("Why it hurts", c.why, "why")}
+      ${noteRow("What you missed", c.missed, "missed")}
+      ${noteRow("Why it's better", c.better, "better")}
+      ${noteRow("Next time, ask", c.ask, "ask")}
       ${c.evals ? `<div class="cevals">${esc(c.evals)}</div>` : ""}
     </div>`;
 }
@@ -1257,21 +1257,18 @@ function coachHtml(c) {
 // Why a good move works: the tactic or idea it plays and the engine's line.
 function praiseHtml(p) {
   if (!p) return "";
-  const row = (label, text, cls) => text
-    ? `<div class="cline ${esc(cls)}"><span class="clabel">${esc(label)}</span><span>${esc(text)}</span></div>` : "";
   const chips = (p.labels || []).map((l) => `<span class="ccause good">${esc(l)}</span>`).join("");
   return `<div class="coach praise">
       <div class="chead">${chips}<span class="cswing">${esc(p.headline)}</span></div>
-      ${row("Why it works", p.why, "what")}
-      ${row("What follows", p.line, "line")}
-      ${row("Also good", p.alt, "missed")}
+      ${noteRow("Why it works", p.why, "what")}
+      ${noteRow("What follows", p.line, "line")}
+      ${noteRow("Also good", p.alt, "missed")}
       ${p.evals ? `<div class="cevals">${esc(p.evals)}</div>` : ""}
     </div>`;
 }
 
 function renderMoveInfo(m) {
   if (!m) { $("moveinfo").innerHTML = `<div class="mibody">Starting position. Use ← / → to step through the game.</div>`; return; }
-  const evalP = (m.eval / 100).toFixed(1);
   const who = m.is_user ? "You" : "Opponent";
   const hasLine = m.best_line && m.best_line.length;
   const chips = hasLine
@@ -1285,9 +1282,7 @@ function renderMoveInfo(m) {
     ? coachHtml(m.coach)
     : m.praise
     ? praiseHtml(m.praise)
-    : m.explanation
-    ? esc(m.explanation)
-    : `${who} played <b>${esc(m.san)}</b>. Engine's choice: ${esc(m.best_san || "—")}. Evaluation: ${evalP >= 0 ? "+" : ""}${evalP} (White).`;
+    : esc(m.explanation || "");
   $("moveinfo").innerHTML = `
     <div class="mihead"><span class="tag cls-${esc(m.cls)}">${esc(m.cls)}</span>
       <b>${esc(m.move_no)}${m.side === "w" ? "." : "…"} ${esc(m.san)}</b>
@@ -1430,7 +1425,6 @@ function previewLine(idx) {
   fenToBoard(fens[idx], null);
   const u = ucis[idx];
   drawArrows([{ from: u.slice(0, 2), to: u.slice(2, 4), color: "#6ea8df" }]);
-  // eval bar follows the line position (engine eval ~ move m's "before" eval).
   document.querySelectorAll("#engineLine .lnmv").forEach((el) =>
     el.classList.toggle("on", +el.dataset.i === idx));
   $("navLabel").textContent = `Engine line: ${m.best_line.slice(0, idx + 1).join(" ")}`;
@@ -1661,7 +1655,6 @@ const DECK_SIZE = 10;
 
 const ServerProgress = {
   inBrowser: false,
-  async applyReport(report) { return report.focus_habit; },
   async due(user) {
     const r = await fetch(`/api/trainer/due?${new URLSearchParams({ username: user, limit: DECK_SIZE })}`);
     const d = await r.json();
@@ -1698,9 +1691,6 @@ const STORES = {
 };
 const STORAGE_PROBLEM = "Progress can't be saved in this browser right now. Its storage may be "
   + "blocked (as in some private windows) or full. Reports and drills still work.";
-class StorageProblem extends Error {
-  constructor(cause) { super(STORAGE_PROBLEM); this.cause = cause; }
-}
 // The kind of transaction that last failed, or "". Reading still works when the
 // storage is full, so only a successful write ends a problem with writing.
 let STORAGE_FAILED = "";
@@ -1768,7 +1758,7 @@ async function inStorage(mode, work) {
     return out;
   } catch (e) {
     if (STORAGE_FAILED !== "readwrite") STORAGE_FAILED = mode;
-    throw new StorageProblem(e);
+    throw new Error(STORAGE_PROBLEM, { cause: e });
   } finally {
     showStorageProblem();
   }
@@ -2289,7 +2279,6 @@ function renderCardFeedback(g, c) {
     : `<span class="tag deckmiss">Not yet</span>`;
   const cls = g.cls ? `<span class="tag cls-${esc(g.cls)}">${esc(g.cls)}</span>` : "";
   const body = g.coach ? coachHtml(g.coach)
-    : g.praise ? praiseHtml(g.praise)
     : g.comment ? esc(g.comment)
     : g.correct ? `${esc(g.played_san)} is the move the engine found in your game.`
     : `The engine's move here was <b>${esc(g.best_san)}</b>.`;

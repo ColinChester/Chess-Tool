@@ -19,10 +19,15 @@ def game_of(board, clocks=True, seed=0, **extra):
     """`board`'s moves as a chess.com game."""
     rng, replay, text = random.Random(seed), chess.Board(), []
     for i, move in enumerate(board.move_stack):
-        clock = f"{{[%clk 0:0{rng.randint(0, 2)}:{rng.randint(0, 599) / 10:04.1f}]}} " if clocks else ""
+        # Hours as in a daily game, tenths or whole seconds, and a few moves without one.
+        seconds = f"{rng.randint(0, 599) / 10:04.1f}" if rng.random() < .7 else f"{rng.randint(0, 59):02}"
+        clock = f"{{[%clk {rng.choice((0, 0, 1, 71))}:{rng.randint(0, 59):02}:{seconds}]}} "
+        if not clocks or rng.random() < .1:
+            clock = ""
         text.append(f"{i // 2 + 1}{'...' if i % 2 else '.'} {replay.san(move)} {clock}")
         replay.push(move)
-    return raw_game(f"{HEADERS}\n{''.join(text)}1-0\n",
+    result = rng.choice(("1-0", "0-1", "1/2-1/2"))
+    return raw_game(f"{HEADERS}\n{''.join(text)}{result}\n",
                     fen=board.fen(), initial_setup=chess.STARTING_FEN, **extra)
 
 
@@ -82,9 +87,16 @@ def test_ordinary_game_skips_python_chess(monkeypatch):
     assert parsed.opening_name == "Kings Pawn Opening"
 
 
+def test_unicode_long_games_and_no_initial_setup(monkeypatch):
+    shuffle = played(*("Nf3", "Nf6", "Ng1", "Ng8") * 110)       # 220 full moves
+    for setup in (None, "", chess.STARTING_FEN):
+        game = {**game_of(shuffle), "initial_setup": setup}
+        game["pgn"] = game["pgn"].replace("alice won", "Zoë ♞ won")
+        assert pgn._read_plain(game) is not None
+        assert parse_game(game, "alice") == with_python_chess(game, monkeypatch)
+
+
 GAME = game_of(played("e4", "d5", "exd5", "Qxd5", "Nc3", "Qa5"))
-
-
 ROOK_TAKEN = game_of(played("b3", "g6", "Bb2", "a6", "Bxh8", "a5"))
 
 
@@ -99,6 +111,14 @@ def edited(old, new, **extra):
     pytest.param({**GAME, "fen": GAME["fen"].replace(" w ", " b ")}, id="wrong side to move"),
     pytest.param({**GAME, "fen": GAME["fen"][:-1] + "9"}, id="wrong move number"),
     pytest.param({**GAME, "fen": chess.STARTING_FEN.replace("0 1", "0 4")}, id="captures don't fit"),
+    pytest.param({**GAME, "fen": GAME["fen"].replace(" KQkq ", "  ")}, id="no castling field"),
+    pytest.param({**GAME, "fen": GAME["fen"].replace(" KQkq ", " KQ ")}, id="castling right missing"),
+    pytest.param({**game_of(played("e4", "e5", "Ke2", "Ke7", "Ke1", "Ke8")),
+                  "fen": game_of(played("e4", "e5", "Ke2", "Ke7", "Ke1", "Ke8"))["fen"].replace(" - - ", " KQkq - ")},
+                 id="castling after the king moved and came back"),
+    pytest.param({**GAME, "fen": GAME["fen"].replace("/8/", "/44/", 1)}, id="split empty rank"),
+    pytest.param({**GAME, "fen": GAME["fen"].replace("/8/", "/7/", 1)}, id="short rank"),
+    pytest.param(edited("[ECO \"C20", "[ECO \"C20\r"), id="line break in a header"),
     pytest.param({**GAME, "initial_setup": "8/8/8/8/8/8/8/K1k5 w - - 0 1"}, id="other start"),
     pytest.param(edited("[ECO ", '[SetUp "1"]\n[ECO '), id="SetUp header"),
     pytest.param(edited("[ECO ", '[Variant "Atomic"]\n[ECO '), id="variant header"),
@@ -111,7 +131,7 @@ def edited(old, new, **extra):
     pytest.param(edited("3. ", "4. "), id="wrong number in the moves"),
     pytest.param(edited("Qa5", "Ke9"), id="no such square"),
     pytest.param(edited("Qa5", "d1"), id="promotion without a piece"),
-    pytest.param(edited("1-0\n", "*\n"), id="unfinished"),
+    pytest.param({**GAME, "pgn": GAME["pgn"].rsplit(" ", 1)[0] + " *\n"}, id="unfinished"),
     pytest.param({**GAME, "pgn": GAME["pgn"].replace("\n", "\r\n")}, id="Windows line ends"),
     pytest.param({**GAME, "pgn": GAME["pgn"] + "\n" + GAME["pgn"]}, id="two games"),
     pytest.param({**GAME, "pgn": GAME["pgn"].replace("1. e4", "1" * 5000 + ". e4")}, id="huge number"),

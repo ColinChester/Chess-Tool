@@ -144,7 +144,7 @@ class _Record(NamedTuple):
     white_first: bool = True
 
 
-_HEADER_RE = re.compile(r'\[([A-Za-z0-9]\w*) "([^"\\]*)"\]', re.ASCII)
+_HEADER_RE = re.compile(r'\[([A-Za-z0-9]\w*) "([^"\\\r]*)"\]', re.ASCII)
 # Headers of a game that doesn't start from the usual position, or isn't chess.
 _SPECIAL_HEADERS = {"SetUp", "FEN", "Variant"}
 # One move as chess.com writes it: `12... Nxf6+ {[%clk 0:02:58.5]} `.
@@ -155,9 +155,9 @@ _PLAIN_MOVE_RE = re.compile(
     r"|O-O(?:-O)?[+#]?) "
     r"(?:\{\[%clk (\d{1,5}):(\d{2}):(\d{1,2}(?:\.\d{1,3})?)\]\} )?", re.ASCII)
 _RESULTS = {"1-0", "0-1", "1/2-1/2"}
-# The two move counters are missing from games finished before January 2025.
-_FEN_RE = re.compile(r"((?:[pnbrqkPNBRQK1-8]+/){7}[pnbrqkPNBRQK1-8]+) ([wb]) "
-                     r"(-|K?Q?k?q?) -(?: \d{1,4} (\d{1,4}))?", re.ASCII)
+# The two move counters are missing from games finished before about January 2025.
+_FEN_RE = re.compile(r"(?!\S*\d\d)((?:[pnbrqkPNBRQK1-8]+/){7}[pnbrqkPNBRQK1-8]+) ([wb]) "
+                     r"(-|[KQkq]+) -(?: \d{1,4} (\d{1,4}))?", re.ASCII)
 
 
 def _read_plain(game: dict) -> Optional[_Record]:
@@ -165,8 +165,8 @@ def _read_plain(game: dict) -> Optional[_Record]:
 
     The moves aren't replayed, so nothing here proves they are legal. As a check,
     the final position chess.com sends with the game must fit them: whose turn it
-    is, the move number, one piece gone per capture, and a rook for each castling
-    right. Stockfish's code replays every move itself, so an illegal one never
+    is, the move number, one piece gone per capture, and the castling rights that
+    are left. Stockfish's code replays every move itself, so an illegal one never
     reaches the engine.
 
     A final position with an en passant square is left to python-chess, which
@@ -190,6 +190,7 @@ def _read_plain(game: dict) -> Optional[_Record]:
 
     moves: List[Tuple[str, Optional[float]]] = []
     at = captures = quiet = 0       # quiet: plies since a capture or pawn move
+    kings_moved = set()             # 0 for White, 1 for Black
     while (m := _PLAIN_MOVE_RE.match(body, at)) is not None:
         number, dots, san, h, mm, ss = m.groups()
         ply = len(moves)
@@ -197,6 +198,8 @@ def _read_plain(game: dict) -> Optional[_Record]:
             return None
         captures += "x" in san
         quiet = 0 if "x" in san or san[0] in "abcdefgh" else quiet + 1
+        if san[0] in "KO":
+            kings_moved.add(ply % 2)
         moves.append((san, None if h is None else int(h) * 3600 + int(mm) * 60 + float(ss)))
         at = m.end()
     if not moves or body[at:].rstrip("\n") not in _RESULTS:
@@ -207,10 +210,16 @@ def _read_plain(game: dict) -> Optional[_Record]:
     if (turn != "wb"[len(moves) % 2] or int(move_number or next_number) != next_number
             or sum(c.isalpha() for c in placement) != 32 - captures):
         return None
-    # Before 2025 a castling right could outlive its rook.
-    top, *_, bottom = placement.split("/")
-    corner = {"K": bottom[-1] == "R", "Q": bottom[0] == "R", "k": top[-1] == "r", "q": top[0] == "r"}
-    if not all(corner.get(right, True) for right in castling):
+    ranks = placement.split("/")
+    if any(sum(int(c) if c.isdigit() else 1 for c in rank) != 8 for rank in ranks):
+        return None
+    # A right lasts until its king moves, or its rook leaves the corner or is
+    # taken there. Older games from chess.com can still list it after that.
+    rights = "".join(right for right, side, corner, piece in (
+        ("K", 0, "h1", ranks[7][-1]), ("Q", 0, "a1", ranks[7][0]),
+        ("k", 1, "h8", ranks[0][-1]), ("q", 1, "a8", ranks[0][0]))
+        if side not in kings_moved and corner not in body and piece == "Rr"[side])
+    if castling != (rights or "-"):
         return None
     return _Record(headers.get("ECO", ""), headers.get("Termination", ""), moves,
                    f"{placement} {turn} {castling} - {quiet} {next_number}")

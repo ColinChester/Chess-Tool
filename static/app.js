@@ -1054,11 +1054,13 @@ function withPromotion(map, from, to) {
 /* ===================== game review overlay ===================== */
 let REVIEW = null;   // {moves, ...}
 let REVIEW_PLY = 0;  // 0 == initial position
+let REVIEW_RUN = 0;  // bumped to drop a reply for a review that was closed or replaced
 
-function closeReview() { $("review").classList.add("hidden"); REVIEW = null; }
+function closeReview() { $("review").classList.add("hidden"); REVIEW = null; REVIEW_RUN++; }
 $("reviewClose").onclick = closeReview;
 
 async function openReview(uuid) {
+  const run = ++REVIEW_RUN;
   $("review").classList.remove("hidden");
   $("reviewtitle").textContent = "Analyzing game with Stockfish…";
   $("movelist").innerHTML = `<div class="loading" style="padding:30px"><div class="spinner"></div><span class="loadmsg">Reviewing every move…</span></div>`;
@@ -1066,7 +1068,7 @@ async function openReview(uuid) {
   $("keymoments").innerHTML = ""; RETRY = null;
   const cancelNotice = slowNotice((t) => {
     const el = $("movelist").querySelector(".loadmsg");
-    if (el) el.textContent = t;
+    if (el && run === REVIEW_RUN) el.textContent = t;
   }, [
     [20, "Still reviewing. Stockfish takes longer on long games, or while it's analyzing "
        + "your other games in the background."],
@@ -1075,10 +1077,12 @@ async function openReview(uuid) {
   try {
     const report = LAST_REPORT, user = CURRENT_USER;
     if (report && report.focusReady) await report.focusReady;
+    if (run !== REVIEW_RUN) return;
     const focus = (report && report.focus_habit && report.focus_habit.key) || "";
     const r = await fetch(`/api/review?username=${encodeURIComponent(user)}&uuid=${encodeURIComponent(uuid)}`
       + (focus ? `&focus=${encodeURIComponent(focus)}` : ""));
     const d = await r.json();
+    if (run !== REVIEW_RUN) return;
     if (!r.ok) throw new Error(d.detail || "Review failed");
     REVIEW = d; REVIEW_PLY = 0;
     const mine = (d.moves || []).find((m) => m.is_user);
@@ -1093,6 +1097,7 @@ async function openReview(uuid) {
     if (d.key_moments && d.key_moments.length) showMoment(0);
     else gotoPly(0);
   } catch (e) {
+    if (run !== REVIEW_RUN) return;
     $("reviewtitle").textContent = "Review failed";
     $("movelist").innerHTML = `<div class="errorbox">⚠ ${esc(networkMessage(e))}</div>`;
   } finally {

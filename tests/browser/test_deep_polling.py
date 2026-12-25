@@ -10,6 +10,8 @@ from .test_report import _make_report, _submit_username
 
 TICK_MS = 3000
 RUNNING = {"job": "j1", "status": "running", "cached": 3, "total": 10}
+# The next check is planned, or there won't be one: the badge shows an error or is gone.
+SETTLED = "deepTimer !== null || $('deepbadge').matches('.err, .hidden')"
 
 
 class Job:
@@ -33,7 +35,10 @@ class Job:
         before = self.count
         for _ in range(n):
             self.page.clock.run_for(TICK_MS)
-            self.page.wait_for_timeout(40)   # real time, for the reply to land
+            for _ in range(250):             # real time, for the reply to land
+                if self.page.evaluate(SETTLED):
+                    break
+                self.page.wait_for_timeout(20)
         return self.count - before
 
 

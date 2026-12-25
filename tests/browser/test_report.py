@@ -126,7 +126,7 @@ def _make_report(*, username: str = "testplayer", display_name: str = "Test Play
                 "time_class": "rapid",
                 "opening_name": "Sicilian Defense",
                 "color": "black",
-                "result": "resigned",
+                "result": "loss",
                 "user_rating": 1620,
                 "opp_rating": 1635,
                 "plies": 42,

@@ -33,6 +33,7 @@ window.Chart.defaults = {
 
 _SERVER_BOOT = """
 import os
+import socket
 import uvicorn
 import chessstats.chesscom as cc
 import chessstats.engine as eng
@@ -47,7 +48,11 @@ cc.ChessComClient.profile = _blocked
 cc.ChessComClient.stats = _blocked
 cc.ChessComClient.recent_games = _blocked
 
-uvicorn.run("app:app", host="127.0.0.1", port=int(os.environ["TEST_SERVER_PORT"]), log_level="warning")
+fd = int(os.environ["TEST_SERVER_FD"])
+sock = socket.fromfd(fd, socket.AF_INET, socket.SOCK_STREAM)
+os.close(fd)
+server = uvicorn.Server(uvicorn.Config("app:app", host="127.0.0.1", log_level="warning"))
+server.run(sockets=[sock])
 """.strip()
 
 
@@ -55,13 +60,7 @@ def _in_ci() -> bool:
     return bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def _env_without_stockfish(profile_db_path: Path, port: int) -> dict[str, str]:
+def _env_without_stockfish(profile_db_path: Path) -> dict[str, str]:
     env = os.environ.copy()
     env.pop("STOCKFISH_PATH", None)
     path_parts = env.get("PATH", "").split(os.pathsep)
@@ -69,7 +68,6 @@ def _env_without_stockfish(profile_db_path: Path, port: int) -> dict[str, str]:
     env["PATH"] = os.pathsep.join(cleaned)
     env.pop("PROGRESS_STORE", None)
     env["PROFILE_DB"] = str(profile_db_path)
-    env["TEST_SERVER_PORT"] = str(port)
     # Every test shares one address, so the suite would run into the request limits.
     for budget in ("REPORT", "ENGINE", "API"):
         env[f"RATE_LIMIT_{budget}"] = "0"
@@ -116,20 +114,32 @@ class AppServer:
     site."""
 
     def __init__(self, profile_db: Path, **env: str):
-        self.port = _free_port()
-        self.url = f"http://127.0.0.1:{self.port}"
-        self.env = {**_env_without_stockfish(profile_db, self.port), **env}
+        self.port = 0
+        self.url = ""
+        self.env = {**_env_without_stockfish(profile_db), **env}
         self.proc = None
 
     def start(self) -> None:
-        self.proc = subprocess.Popen(
-            [sys.executable, "-c", _SERVER_BOOT],
-            cwd=ROOT,
-            env=self.env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", self.port))
+            sock.listen(128)
+            if self.port == 0:
+                self.port = sock.getsockname()[1]
+                self.url = f"http://127.0.0.1:{self.port}"
+            env = {**self.env, "TEST_SERVER_FD": str(sock.fileno())}
+            self.proc = subprocess.Popen(
+                [sys.executable, "-c", _SERVER_BOOT],
+                cwd=ROOT,
+                env=env,
+                pass_fds=(sock.fileno(),),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        finally:
+            sock.close()
         for _ in range(150):  # up to ~15s for server startup
             try:
                 if requests.get(self.url + "/", timeout=0.5).ok:

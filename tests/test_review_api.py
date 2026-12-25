@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 import app as app_module
 from chessstats.cache import BoundedTTLCache
-from chessstats.chesscom import ChessComClient
+from chessstats.chesscom import ChessComClient, GameList
 from chessstats.engine import EngineAnalyzer
 from conftest import raw_game
 
@@ -70,7 +70,7 @@ def test_looking_up_a_game_stops_at_its_month(monkeypatch):
 
     def month(url):
         read.append(url)
-        return [dict(raw_game(), uuid=f"{url}-{i}", rules="chess") for i in range(3)]
+        return GameList(dict(raw_game(), uuid=f"{url}-{i}", rules="chess") for i in range(3))
 
     monkeypatch.setattr(client, "month", month)
     games = client.recent_games("alice", limit=300, until_uuid="m2-1")

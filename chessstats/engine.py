@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import threading
+import time
 from collections import deque
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
@@ -61,6 +62,10 @@ SEARCH_TIMEOUT = _env_int("ENGINE_SEARCH_TIMEOUT", 120)
 # Seconds Stockfish may take to start, and to exit when asked to. Starting uses
 # enough CPU to take several seconds on a tenth of a core.
 START_TIMEOUT = 30
+# Before a bulk run starts its own Stockfish, close the shared one if nobody has
+# used it for this many seconds, so a small host seldom has both in memory. The
+# next review or graded move then waits for it to start again. 0 leaves it open.
+IDLE_CLOSE = _env_int("ENGINE_IDLE_CLOSE", 0, lo=0)
 # A bulk run gives up on its remaining games after this many timeouts: one can
 # be bad luck, but an engine that keeps hanging would use the full time limit
 # on every game.
@@ -134,6 +139,7 @@ def review_running() -> bool:
 _SHARED_LOCK = _FairLock()
 _SHARED_ENGINE = None
 _SHARED_CLOSED = False      # set at exit, so nothing respawns the engine
+_SHARED_USED = 0.0          # time.monotonic() when a search last began or ended
 
 
 def _close_shared_engine() -> None:
@@ -141,6 +147,26 @@ def _close_shared_engine() -> None:
     with _SHARED_LOCK:
         _SHARED_CLOSED = True
         if _SHARED_ENGINE is not None:
+            try:
+                _SHARED_ENGINE.close()
+            except Exception:
+                pass
+            _SHARED_ENGINE = None
+
+
+def _close_idle_engine() -> None:
+    """Close the shared engine if it has been idle for IDLE_CLOSE seconds. The
+    next `_shared_engine` starts a new one."""
+    global _SHARED_ENGINE
+
+    def idle():
+        return (IDLE_CLOSE and _SHARED_ENGINE is not None
+                and time.monotonic() - _SHARED_USED >= IDLE_CLOSE)
+
+    if not idle():      # a search that began lately counts as use, so don't wait for it
+        return
+    with _SHARED_LOCK:
+        if idle():      # still? Someone may have used it before this got the lock.
             try:
                 _SHARED_ENGINE.close()
             except Exception:
@@ -568,10 +594,11 @@ class EngineAnalyzer:
         """The persistent fully-threaded engine, for single-game review and
         drill grading. Serializes callers; recreated on the next request if
         anything goes wrong with the process."""
-        global _SHARED_ENGINE
+        global _SHARED_ENGINE, _SHARED_USED
         with _SHARED_LOCK:
             if _SHARED_CLOSED:
                 raise self._chess_engine.EngineTerminatedError("shutting down")
+            _SHARED_USED = time.monotonic()
             if _SHARED_ENGINE is None:
                 _SHARED_ENGINE = self._open(threads=_CPUS, hash_mb=_SHARED_HASH_MB)
             try:
@@ -580,6 +607,8 @@ class EngineAnalyzer:
                 self._stop(_SHARED_ENGINE)
                 _SHARED_ENGINE = None
                 raise
+            finally:
+                _SHARED_USED = time.monotonic()
 
     # -- cache -------------------------------------------------------------
     def _cache_key(self, g: ParsedGame) -> str:
@@ -761,6 +790,7 @@ class EngineAnalyzer:
                             return
                         try:
                             if engine is None:
+                                _close_idle_engine()
                                 engine = self._open(threads=1, hash_mb=_BULK_HASH_MB)
                             ge = self._eval_game(engine, g)
                         except Exception as e:

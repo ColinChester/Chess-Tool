@@ -34,6 +34,14 @@ services:
         value: "32"
       - key: ENGINE_BULK_HASH_MB
         value: "16"
+      # Close the review engine before a background or Deep run starts its own, if
+      # it has been idle for this many seconds. Each takes close to 200 MB.
+      - key: ENGINE_IDLE_CLOSE
+        value: "120"
+      # Finished reports, and as many finished Deep jobs, to keep in memory. A Deep
+      # one takes up to about 0.7 MB.
+      - key: REPORT_CACHE_MAX
+        value: "20"
       - key: ENGINE_DEPTH
         value: "8"
       - key: REVIEW_DEPTH

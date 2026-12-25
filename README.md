@@ -289,7 +289,7 @@ server, set it to `server`; what browsers have saved stays there.
 | Variable | Default | What it does |
 |---|---|---|
 | `CHESSCOM_CONTACT` | *(unset)* | Email or URL put in the User-Agent sent to chess.com, which asks API users to identify themselves. **Set this before hosting publicly.** |
-| `REPORT_CACHE_MAX` | `100` | Most finished reports kept in memory (least recently used dropped first; 10 min TTL). |
+| `REPORT_CACHE_MAX` | `100` | Most finished reports kept in memory (least recently used dropped first; 10 min TTL), and most finished Deep jobs (30 min TTL). A Deep one takes up to about 0.7 MB. |
 | `GAMES_CACHE_MAX` | `50` | Most users whose raw games are kept in memory for reviews (30 min TTL). |
 | `GAMES_CACHE_GAMES` | `3000` | Most games kept that way for all users together, at about 6 KB each. |
 | `DEEP_JOB_WORKERS` | `1` | Bulk Stockfish jobs that may run at once, counting Deep reports and background pre-warming together. Extra Deep jobs queue, ahead of any pre-warming. |
@@ -300,6 +300,7 @@ server, set it to `server`; what browsers have saved stays there.
 | `PROGRESS_STORE` | `server` | Who keeps players' progress. `server` uses the `PROFILE_DB` file. `browser` is for public hosting: the server stores nothing about players, whatever `PROFILE_DB` says, the `/api/trainer/*` routes are off and the `/api/progress/*` routes are on. See [Where progress is saved](#where-progress-is-saved). |
 | `ENGINE_THREADS` | number of CPUs | Threads for the review/grading engine; bulk analysis runs one fewer single-threaded process. Lower it on a small host. |
 | `ENGINE_HASH_MB` / `ENGINE_BULK_HASH_MB` | `256` / `64` | Stockfish hash table size (MB) for the review/grading engine and for each bulk process. |
+| `ENGINE_IDLE_CLOSE` | `0` | Close the review/grading engine when a background or Deep run is about to start its own, if it has been idle for this many seconds. Saves memory on a small host, but the next review or graded move waits for Stockfish to start again. `0` keeps it open. |
 | `ENGINE_DEPTH` / `REVIEW_DEPTH` | `12` / `14` | Search depth for report analysis and for move-by-move reviews and grading. |
 | `MAX_DEPTH` | `20` | Deepest search a request may ask for with `depth=` (8 to 20); higher values are lowered to it, and it also caps `REVIEW_DEPTH`. Lower it on a public host. |
 | `ENGINE_SEARCH_TIMEOUT` | `120` | Seconds Stockfish may spend on one position before it is treated as hung and killed. The result is an error, never a shallower search. Keep it far above your slowest normal search: raise it for deep searches on a slow machine. |

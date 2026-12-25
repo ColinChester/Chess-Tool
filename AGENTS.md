@@ -12,9 +12,14 @@ make changes here.
 Setup: follow "Setup & run" in `README.md`. Then:
 
 - Run the app: `.venv/bin/python app.py`, then open http://127.0.0.1:8000
-- Run all tests, with no setup needed beyond `uv`:
-  `uv run --no-project --python 3.11 --with-requirements requirements-dev.txt pytest -q`
-- Run one test file: add its path, e.g. `tests/test_pgn.py`
+- Run all tests, with no setup needed beyond `uv`: `python3 tools/run_tests.py`.
+  It uses six processes, keeps the Mac awake, stops a test that hangs and says if
+  the Mac slept during the run. Don't split the suite by hand. Run one full suite
+  at a time, because each peaks at about 3.6 GB of memory.
+- If a test fails, run its file again with `-n 0`. If it passes there, report it as
+  failing only in parallel; don't dismiss it.
+- Run one test file: add its path, e.g. `tests/test_pgn.py`. Any pytest argument
+  works; `-n 0` uses one process.
 - Browser tests (`tests/browser/`) skip locally unless Chromium is installed
   (`uv run --no-project --python 3.11 --with-requirements requirements-dev.txt playwright install chromium`),
   and fail in CI if the browser is missing. When writing one, call
@@ -24,6 +29,8 @@ Setup: follow "Setup & run" in `README.md`. Then:
 - Check the real app end to end, with Stockfish and a browser: follow
   `.claude/skills/verify/SKILL.md`. Every agent can use it, not only Claude. Run it
   before marking a PR ready if the PR touches `app.py`, `chessstats/` or `static/`.
+- Keep the Mac awake during any other long command: `caffeinate -ims <command>`.
+  `-i` alone doesn't stop it sleeping, and a closed lid on battery still does.
 - Check the frontend's syntax: `node --check static/app.js`
 - To reuse a long command, wrap it in a function: `t() { uv run ... "$@"; }`.
   The shell is zsh, which runs an unquoted `$CMD` as one word, so a command
@@ -63,7 +70,8 @@ Python 3.11 is the version used by CI and the Docker image.
 - Before starting a fix, run `gh pr list`. If an open PR already makes the
   change, stop and tell the user.
 - Work on a branch and open a PR. Don't commit directly to `main`: a push to
-  `main` redeploys the live site on Render once its checks pass.
+  `main` redeploys the live site on Render once its checks pass. That takes a few
+  minutes, so wait in the background, not with a `curl` loop in the foreground.
 - Open the PR as a draft (`gh pr create --draft`). Mark it ready (`gh pr ready`)
   once the other agent's review is back and every finding is fixed or rejected
   with a reason. Merge, or recommend merging, only PRs that are ready. The user
@@ -75,6 +83,10 @@ Python 3.11 is the version used by CI and the Docker image.
   such as `.claude/settings.json`.
 - Keep a PR to one topic. Run the full test suite on its final commit and report
   the result.
+- To check whether a test is flaky, repeat its file, not the whole suite. If it
+  failed in the suite, passing alone doesn't clear it: report it. Run the suite
+  again only if the commit changed, the run was cut short or skipped the browser
+  tests, or the Mac slept during it.
 - When another agent may be working at the same time, use a separate worktree
   and stay within the files your task names.
 
@@ -84,3 +96,8 @@ Python 3.11 is the version used by CI and the Docker image.
   branches hold work that was never merged.
 - Give a reviewer the original brief, the base and head commits, and the
   `git diff` command to run. Pasting the diff is slow.
+- Tell a reviewer which commit the full suite passed on. GitHub runs the suite too, on
+  the PR merged into `main`. The reviewer should read GitHub's result for the PR's
+  latest commit (`gh pr checks`), then run the tests for the changed code and any
+  probes of their own. They should run the full suite only if GitHub has no passing
+  result for that commit.

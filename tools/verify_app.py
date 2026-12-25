@@ -5,8 +5,8 @@
 
 The pytest suite runs with Stockfish off and made-up reports. This runs the
 whole path instead, with the live site's engine settings (render.yaml): games in,
-Deep report, habit and practice cards, an answer, a server restart. It takes
-under a minute, prints PASS or FAIL per check, and exits 1 on any failure.
+Deep report, habit and practice cards, an answer, a server restart. Both modes run
+at once. It takes under a minute, prints PASS or FAIL per check, and exits 1 on any failure.
 
 The games are generated from a fixed seed. Nothing contacts chess.com, and the
 database, engine cache and screenshots go to a temporary folder, so your own
@@ -289,21 +289,22 @@ def main() -> int:
     if not stockfish_path():
         print("Stockfish isn't installed, so this can't check the engine features. See README.md.")
         return 2
-    from playwright.sync_api import sync_playwright
-    started = time.time()
     shots = args.shots or Path(tempfile.mkdtemp(prefix="verify-shots-"))
     shots.mkdir(parents=True, exist_ok=True)
-    modes = ("browser", "server") if args.mode == "both" else (args.mode,)
-    failed = 0
+    if args.mode == "both":     # each mode has its own server, browser and folder
+        runs = {mode: subprocess.Popen([sys.executable, __file__, "--mode", mode, "--shots", str(shots)])
+                for mode in ("browser", "server")}
+        failed = [mode for mode, proc in runs.items() if proc.wait()]
+        print(f"FAILED: {', '.join(failed)}" if failed else "Both modes passed")
+        return 1 if failed else 0
+    from playwright.sync_api import sync_playwright
+    started = time.time()
     with sync_playwright() as pw, tempfile.TemporaryDirectory(prefix="verify-") as tmp:
         browser = pw.chromium.launch()
-        for mode in modes:
-            folder = Path(tmp) / mode
-            folder.mkdir()
-            failed += run(browser, mode, folder, shots)
+        failed = run(browser, args.mode, Path(tmp), shots)
         browser.close()
-    print(f"\n{'All checks passed' if not failed else f'{failed} FAILED'} in "
-          f"{time.time() - started:.0f}s. Look at the screenshots too: {shots}")
+    print(f"[{args.mode}] {'All checks passed' if not failed else f'{failed} FAILED'} in "
+          f"{time.time() - started:.0f}s. Look at the screenshots too: {shots}", flush=True)
     return 1 if failed else 0
 
 

@@ -132,6 +132,8 @@ const document = {
   querySelectorAll() { return []; },
   addEventListener() {},
   createElementNS() { return makeEl("svg"); },
+  createElement(tag) { return makeEl(tag); },
+  head: { appendChild() {} },
   documentElement: { style: { setProperty() {} } },
 };
 

@@ -167,13 +167,14 @@ move that is still being graded.
 When you load a report, the app immediately starts analyzing your most recent
 games with Stockfish **in the background** (up to `WARM_THRESHOLD`, default 40) —
 even if “Deep” is unchecked. A status badge shows progress
-(`⚙ Analyzing… 12/40 ready` → `✅ ready`). By the time you tick **Deep** or open
-a **Review**, the work is usually already cached, so it returns instantly. The
+(`⚙ Analyzing… 12/40 ready` → `✅ ready`). By the time you tick **Deep**, the
+work is usually already cached, so it returns instantly. The
 warmer is a daemon thread, de-duplicated per user, and writes to the same
 per-game cache as the deep pass. It shares one limit with Deep reports
 (`DEEP_JOB_WORKERS`) and makes way for them: a run stops after its current game
-when a Deep report is waiting, and is skipped if too many runs are queued. The
-badge is hidden when nothing is being analysed.
+when a Deep report is waiting, and is skipped if too many runs are queued. It also
+stops when someone opens a game review, so that the review gets the CPU. Games it
+didn't reach are analysed when you tick **Deep**. The badge is hidden when nothing is being analysed.
 
 ### Hybrid design — statistical now, engine optional
 

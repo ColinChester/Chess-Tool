@@ -132,6 +132,28 @@ try:
 except AttributeError:  # Python < 3.9
     atexit.register(_close_shared_engine)
 
+# How many game reviews are running. A visitor is waiting for each of them, so
+# background work should make way.
+_REVIEWS_LOCK = threading.Lock()
+_REVIEWS = 0
+
+
+@contextmanager
+def _counted_review():
+    global _REVIEWS
+    with _REVIEWS_LOCK:
+        _REVIEWS += 1
+    try:
+        yield
+    finally:
+        with _REVIEWS_LOCK:
+            _REVIEWS -= 1
+
+
+def review_running() -> bool:
+    return _REVIEWS > 0
+
+
 # Centipawn-loss thresholds for classifying a move (chess.com / Lichess-ish).
 INACCURACY = 50
 MISTAKE = 100
@@ -861,6 +883,7 @@ class EngineAnalyzer:
         return results
 
     # -- single-game deep review ------------------------------------------
+    @_counted_review()
     def review_game(self, g: ParsedGame, depth: int = 14,
                     focus_cause: Optional[str] = None) -> Dict:
         """Move-by-move review: best move + line, classification, eval, and

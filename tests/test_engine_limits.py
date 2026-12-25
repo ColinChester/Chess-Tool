@@ -34,7 +34,7 @@ class FakeClient:
     def stats(self, username):
         return {}
 
-    def recent_games(self, username, limit=60, time_classes=None):
+    def recent_games(self, username, limit=60, time_classes=None, until_uuid=None):
         return [raw_game(white=username, uuid=f"{username}-{i}") for i in range(2)]
 
 
@@ -346,7 +346,7 @@ def test_deep_job_without_any_analysed_game_is_an_error_and_not_cached(api, sf, 
 def test_deep_report_cut_short_by_a_hanging_engine_is_shown_but_not_cached(
         api, sf, monkeypatch):
     class ThreeGames(FakeClient):
-        def recent_games(self, username, limit=60, time_classes=None):
+        def recent_games(self, username, limit=60, time_classes=None, until_uuid=None):
             return [raw_game(white=username, uuid=f"{username}-{i}") for i in range(3)]
 
     monkeypatch.setattr(app_module, "client", ThreeGames())

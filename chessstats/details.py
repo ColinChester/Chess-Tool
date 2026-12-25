@@ -279,7 +279,7 @@ def _specific_opening_tip(color: str, row: dict, sub: List[ParsedGame], evals, m
     if evals:
         _stage, worst, acpl = _stage_errors(sub, evals)
         has_errors = acpl is not None and any(v["b"] or v["m"] for v in _stage.values())
-        cpl_txt = f" (avg centipawn loss {acpl} there)" if acpl is not None else ""
+        cpl_txt = f" (avg centipawn loss {acpl} across these games)" if acpl is not None else ""
         if m15 is not None and m15 >= 0.3 and score_pct < 50 and has_errors:
             obs = (f"You actually come out of it fine — about {m15:+.1f} pawns at move 15 — "
                    f"then fall apart: most of your errors in this line land in the {worst}"

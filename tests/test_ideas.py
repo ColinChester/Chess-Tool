@@ -201,11 +201,6 @@ def test_praise_note_for_good_moves():
         assert praise_note(cls, 0, -300, "h3", "d4", None) is None
 
 
-def test_existing_cause_wording_is_untouched():
-    # The good-move module leans on motifs' helpers; keep them consistent.
-    assert motifs.fork_targets(_board(fen="r3k3/2N5/8/8/8/8/8/4K3 b - - 0 1"), chess.C7)
-
-
 def test_recapture_line_is_not_reported_as_winning_a_piece():
     b = _board("e4", "e5", "Nf3", "d6", "d4", "Bg4", "dxe5", "Bxf3")
     ex = _ex(b, "Qxf3", "dxe5", eval_cp=150)

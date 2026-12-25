@@ -82,7 +82,9 @@ def win_rate_detail(games: List[ParsedGame]) -> Dict:
 
 
 # --------------------------------------------------------------------------
-# Concrete plans for common openings, matched by substring of the opening name.
+# Concrete plans for common openings, matched by substring of the opening name
+# (see _opening_plan). Add chess.com's address for a new one to
+# tests/test_opening_plans.py.
 # Each entry gives advice for the *side the user is playing* ("w"/"b"), since an
 # opening named for a defense (e.g. "Sicilian Defense") can occur in a White game
 # (you played 1.e4 and got a Sicilian) or a Black game. "any" = side-agnostic.
@@ -110,7 +112,7 @@ OPENING_PLANS = [
              "forward and walk into the ...e5/...c5 counterstrike — patient White play keeps an edge.",
         "b": "let your opponent over-extend, then hit the center with a timed ...e5 or ...c5; "
              "finish development before you open lines, and don't sit passively."}),
-    ("Modern", {
+    ("Modern Defense", {
         "w": "occupy the center and develop solidly; meet the ...c5/...e5 breaks with calm "
              "central support rather than over-extending.",
         "b": "fianchetto and stay flexible, then break with ...c5/...e5 once your opponent "
@@ -147,14 +149,23 @@ OPENING_PLANS = [
     ("Vienna", {"any": "use the f4 break for the attack, but castle before you open the f-file."}),
     ("Scotch", {"any": "complete development after the d4 break; don't grab the e-pawn at the "
                        "cost of king safety."}),
-    ("King's Gambit", {"any": "give the gambit pawn back at the right moment for fast "
-                              "development, and tuck your king away before attacking."}),
+    ("King's Gambit", {
+        "w": "play Nf3 before chasing the f4 pawn, develop with Bc4 and d4, and castle so your "
+             "rook attacks down the f-file — your own king is the one you've exposed.",
+        "b": "give the gambit pawn back at the right moment for fast development, and tuck your "
+             "king away before attacking."}),
     ("Four Knights", {"any": "play for the d4 break and keep pieces on the board — don't trade "
                              "into a dull, dead-equal position; you want winning chances."}),
-    ("Queen's Gambit Declined", {"any": "solve the bad bishop with ...b6/...Bb7 or a timely "
-                                        "...dxc4 + ...c5; aim for the ...c5 or ...e5 freeing break."}),
-    ("Queen's Gambit", {"any": "if you take on c4 don't try to hold the pawn — give it back for "
-                               "...c5 and free development."}),
+    ("Queen's Gambit Declined", {
+        "w": "develop with Nc3, Nf3 and Bg5 or Bf4 before e3 shuts that bishop in, then either "
+             "trade on d5 and push b4–b5 on the queenside, or prepare the e4 break.",
+        "b": "solve the bad bishop with ...b6/...Bb7 or a timely ...dxc4 + ...c5; aim for the "
+             "...c5 or ...e5 freeing break."}),
+    ("Queen's Gambit", {
+        "w": "if Black takes on c4, win the pawn back with e3 and Bxc4 as you develop, castle, "
+             "then use your extra center pawn to push e4.",
+        "b": "if you take on c4 don't try to hold the pawn — give it back for ...c5 and free "
+             "development."}),
     ("Slav", {"any": "develop the c8-bishop to f5 or g4 BEFORE ...e6, then ...dxc4 and ...b5 to "
                      "keep the pawn with tempo."}),
     ("London", {"w": "watch the ...c5 + ...Qb6 hit on b2 (answer with Nc3/Qb3 or c3), and look "
@@ -164,30 +175,47 @@ OPENING_PLANS = [
     ("English", {"any": "treat it as a reversed Sicilian — grab the center with a timed "
                         "...e5/...d5 and don't let the g2-bishop own the long diagonal."}),
     ("King's Pawn", {"any": "this is just the open game: develop knights before bishops, castle "
-                            "by move ~6, and don't move the same piece twice. Your losses here "
-                            "trace back to skipping development, not the opening choice."}),
-    ("King's Knight", {"any": "a classic open game — get every minor piece out and castle before "
-                             "starting anything; trouble starts when you chase a pawn instead of "
-                             "finishing development."}),
+                            "by move ~6, and don't move the same piece twice."}),
+    ("King's Pawn Opening King's Knight", {
+        "any": "a classic open game — get every minor piece out and castle before starting "
+               "anything; trouble starts when you chase a pawn instead of finishing development."}),
     ("Englund", {"b": "this gambit is objectively dubious — switch to a sounder reply to 1.d4 "
                       "(...d5 or ...Nf6) so you're not down material from move 2.",
                  "w": "just decline the gambit, return the pawn for easy development, and you're "
                       "simply better — don't get greedy."}),
-    ("Bishop's Opening", {"any": "it usually transposes to an Italian — head for c3+d4 and the "
-                                 "same classical setup."}),
-    ("Van't Kruijs", {"any": "1.e3 is passive and hands over the center for free — switch to "
-                             "1.e4 or 1.d4 so you fight for the middle from move one."}),
-    ("Hungarian", {"any": "...Be7 is solid but passive — still contest the center with ...d5 or "
-                          "...d6 + ...Nf6 rather than drifting into a cramped game."}),
+    ("Bishop's Opening", {
+        "w": "it usually transposes to an Italian — head for c3+d4 and the same classical setup.",
+        "b": "hit e4 at once with ...Nf6, develop and castle quickly, then challenge the bishop "
+             "and the center with ...c6 and ...d5."}),
+    ("Van't Kruijs", {
+        "w": "1.e3 is passive and hands over the center for free — switch to 1.e4 or 1.d4 so you "
+             "fight for the middle from move one.",
+        "b": "1.e3 hands you the center for free — take it with ...d5 and ...e5, support it with "
+             "your knights, and castle."}),
+    ("Italian Game Hungarian", {
+        "w": "...Be7 lets you take the center for free — castle, play d4, and use the extra space "
+             "to improve your pieces rather than rushing an attack.",
+        "b": "...Be7 is solid but passive — still contest the center with ...d5 or ...d6 + "
+             "...Nf6 rather than drifting into a cramped game."}),
 ]
 
 
+def _plain(name: str) -> str:
+    """chess.com's names come from a web address, which has no apostrophes."""
+    return name.lower().replace("'", "")
+
+
 def _opening_plan(name: str, color: str) -> str:
+    """The plan whose key comes first in the name, or the longest of those: a
+    variation is often named after another opening, as in "Alekhines Defense
+    Modern Variation"."""
     side = "w" if color == "White" else "b"
-    low = name.lower()
-    for key, plans in OPENING_PLANS:
-        if key.lower() in low:
-            return plans.get(side) or plans.get("any") or next(iter(plans.values()))
+    low = _plain(name)
+    found = [(low.find(_plain(key)), -len(key), plans) for key, plans in OPENING_PLANS
+             if _plain(key) in low]
+    if found:
+        plans = min(found, key=lambda f: f[:2])[2]
+        return plans.get(side) or plans.get("any") or next(iter(plans.values()))
     return ("apply the universal opening rules here — develop every minor piece, castle "
             "early, and contest the center before launching anything.")
 

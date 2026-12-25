@@ -52,6 +52,12 @@ def test_grade_move_still_reports_unreadable_fen(analyzer):
     assert analyzer.grade_move("not a fen at all", "e2e4")["error"] == "Could not read that position."
 
 
+@pytest.mark.parametrize("uci", ["0000", "P@e4"])
+def test_grade_move_rejects_null_and_drop_moves(analyzer, uci):
+    result = analyzer.grade_move("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", uci)
+    assert result == {"error": "That isn't a legal move here.", "illegal": True}
+
+
 @pytest.fixture
 def client(monkeypatch, analyzer):
     monkeypatch.setattr(EngineAnalyzer, "create", classmethod(lambda cls, *a, **k: analyzer))
@@ -63,6 +69,14 @@ def test_practice_grade_answers_422_not_500(client, fen):
     r = client.get("/api/practice/grade", params={"fen": fen, "move": "e1e2"})
     assert r.status_code == 422
     assert r.json()["detail"]
+
+
+@pytest.mark.parametrize("move", ["0000", "P@e4"])
+def test_practice_grade_rejects_null_and_drop_moves_with_422(client, move):
+    r = client.get("/api/practice/grade",
+                   params={"fen": "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "move": move})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "That isn't a legal move here."
 
 
 def test_practice_grade_turns_an_engine_failure_into_503(monkeypatch, client, analyzer):

@@ -105,6 +105,28 @@ class _FairLock:
                 self._held = False
 
 
+# How many game reviews are running. A visitor is waiting for each of them, so
+# background work should make way.
+_REVIEWS_LOCK = threading.Lock()
+_REVIEWS = 0
+
+
+@contextmanager
+def _counted_review():
+    global _REVIEWS
+    with _REVIEWS_LOCK:
+        _REVIEWS += 1
+    try:
+        yield
+    finally:
+        with _REVIEWS_LOCK:
+            _REVIEWS -= 1
+
+
+def review_running() -> bool:
+    return _REVIEWS > 0
+
+
 # One long-lived engine process serves review/grade requests, guarded by a
 # lock (SimpleEngine is not safe for concurrent use). Respawned if it dies,
 # and closed at interpreter exit so shutdown doesn't hang on its I/O thread.
@@ -131,28 +153,6 @@ try:
     threading._register_atexit(_close_shared_engine)
 except AttributeError:  # Python < 3.9
     atexit.register(_close_shared_engine)
-
-# How many game reviews are running. A visitor is waiting for each of them, so
-# background work should make way.
-_REVIEWS_LOCK = threading.Lock()
-_REVIEWS = 0
-
-
-@contextmanager
-def _counted_review():
-    global _REVIEWS
-    with _REVIEWS_LOCK:
-        _REVIEWS += 1
-    try:
-        yield
-    finally:
-        with _REVIEWS_LOCK:
-            _REVIEWS -= 1
-
-
-def review_running() -> bool:
-    return _REVIEWS > 0
-
 
 # Centipawn-loss thresholds for classifying a move (chess.com / Lichess-ish).
 INACCURACY = 50
@@ -506,12 +506,12 @@ def _explain_all(board: chess.Board, played: chess.Move, best: Optional[chess.Mo
             if reply_pv and reply_pv[0] in after.legal_moves:
                 reply_ex = ideas.explain(
                     after, reply_pv[0], reply_pv[1:], pov=pov,
-                    mate_in=-mate_after if mate_after and mate_after < 0 else None,
+                    mate_in=-mate_after - 1 if mate_after and mate_after < -1 else None,
                     eval_cp=-after_mover)
             if best is not None and best != played and best_pv and best_pv[0] == best:
                 best_ex = ideas.explain(
                     board, best, best_pv[1:], pov=pov,
-                    mate_in=mate_before if mate_before and mate_before > 0 else None,
+                    mate_in=mate_before - 1 if mate_before and mate_before > 1 else None,
                     eval_cp=before_mover)
         return played_ex, reply_ex, best_ex
     except Exception:          # explanations are a bonus; never break a review
@@ -1081,7 +1081,7 @@ class EngineAnalyzer:
         except Exception:
             return {"error": "Could not read that move."}
         # Auto-promote to a queen if the player didn't specify a promotion piece.
-        if move not in board.legal_moves and len(uci) == 4:
+        if move and move.drop is None and move not in board.legal_moves and len(uci) == 4:
             promo = chess.Move.from_uci(uci + "q")
             if promo in board.legal_moves:
                 move = promo

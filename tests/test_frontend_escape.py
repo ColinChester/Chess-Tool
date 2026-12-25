@@ -3,6 +3,7 @@ and preserves intentional app HTML without double-escaping."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from html.parser import HTMLParser
@@ -13,9 +14,18 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 APP_JS = ROOT / "static" / "app.js"
 
-pytestmark = pytest.mark.skipif(
-    shutil.which("node") is None, reason="node is required to execute static/app.js"
-)
+def _in_ci() -> bool:
+    return bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _require_node():
+    """Require Node in CI; skip locally when it isn't installed."""
+    if shutil.which("node") is None:
+        msg = "node is required to execute static/app.js"
+        if _in_ci():
+            pytest.fail(f"Node is required in CI: {msg}")
+        pytest.skip(msg)
 
 
 class _DOMCheckParser(HTMLParser):

@@ -92,16 +92,14 @@ GENERAL_PLAN = ("apply the universal opening rules here — develop every minor 
                 "early, and contest the center before launching anything.")
 OPENING_PLANS = [
     ("Sicilian", {
-        "w": "you're scoring fine out of the opening — the leak comes later. Commit to ONE "
-             "anti-Sicilian system and learn its plan: Open Sicilian (d4, then a kingside "
-             "pawn storm with f3/g4 or piece play) or the calmer Alapin (2.c3, aiming for d4) "
-             "or Closed (Nc3, g3, f4). Random moves get punished — have a concrete plan.",
+        "w": "commit to ONE anti-Sicilian system and learn its plan: Open Sicilian (d4, then a "
+             "kingside pawn storm with f3/g4 or piece play) or the calmer Alapin (2.c3, aiming "
+             "for d4) or Closed (Nc3, g3, f4). Random moves get punished — have a concrete plan.",
         "b": "know your variation's thematic break (...d5 or ...b5) and play for it; Sicilians "
              "punish slow, planless moves — every move needs a purpose."}),
     ("Petrov", {
         "w": "against the Petrov don't expect a knockout — take a small, lasting edge: develop, "
-             "castle, and use your extra central space (d4) patiently. Your evals say you're "
-             "already on top out of the opening, so the work is in converting, not the opening.",
+             "castle, and use your extra central space (d4) patiently.",
         "b": "after ...Nxe4 retreat the knight in time, complete development, and stay solid — "
              "the Petrov rarely loses by force, only by drifting."}),
     ("Philidor", {
@@ -148,16 +146,25 @@ OPENING_PLANS = [
              "patience and piece improvement are the whole point of the Ruy.",
         "b": "answer the pin with ...a6/...b5 to gain queenside space, reroute via ...Na5–c4 or "
              "...Nd7–f8–g6, then break with ...d5."}),
-    ("Vienna", {"any": "use the f4 break for the attack, but castle before you open the f-file."}),
-    ("Scotch", {"any": "complete development after the d4 break; don't grab the e-pawn at the "
-                       "cost of king safety."}),
+    ("Vienna", {
+        "w": "use the f4 break for the attack, but castle before you open the f-file.",
+        "b": "counter the f4 break in the center with ...d5, develop rapidly, and castle before "
+             "White opens the f-file."}),
+    ("Scotch", {
+        "w": "complete development after the d4 break; keep your pieces active rather than "
+             "chasing pawns at the cost of king safety.",
+        "b": "after ...exd4, develop quickly (...Bc5 or ...Nf6), challenge the e4-pawn or strike "
+             "with ...d5, and castle before opening the center."}),
     ("King's Gambit", {
         "w": "stop ...Qh4+ with an early Nf3, develop with Bc4 and d4, and castle so your rook "
              "works on the f-file — your own king is the one you've exposed.",
         "b": "if you take the gambit pawn, give it back at the right moment for fast "
              "development, and tuck your king away before attacking."}),
-    ("Four Knights", {"any": "play for the d4 break and keep pieces on the board — don't trade "
-                             "into a dull, dead-equal position; you want winning chances."}),
+    ("Four Knights", {
+        "w": "play for the d4 break and keep pieces on the board — don't trade into a dull, "
+             "dead-equal position; you want winning chances.",
+        "b": "meet it actively with ...Bb4 (or a timely ...d5 once developed) and castle early — "
+             "don't drift into a passive copycat game."}),
     ("Queen's Gambit Declined", {
         "w": "develop with Nc3, Nf3 and Bg5 or Bf4 before e3 shuts that bishop in, then either "
              "trade on d5 and push b4–b5 on the queenside, or prepare the e4 break.",
@@ -172,8 +179,11 @@ OPENING_PLANS = [
              "then use your extra center pawn to push e4.",
         "b": "if you take on c4 don't try to hold the pawn — give it back for ...c5 and free "
              "development."}),
-    ("Slav", {"any": "develop the c8-bishop to f5 or g4 BEFORE ...e6, then ...dxc4 and ...b5 to "
-                     "keep the pawn with tempo."}),
+    ("Slav", {
+        "w": "develop solidly with Nc3, Nf3 and e3, watch for ...dxc4 followed by ...b5, and aim "
+             "to contest the center with e4 or undermine queenside expansion with a4.",
+        "b": "develop the c8-bishop to f5 or g4 BEFORE ...e6, then ...dxc4 and ...b5 to keep the "
+             "pawn with tempo."}),
     ("London", {"w": "watch the ...c5 + ...Qb6 hit on b2 (answer with Nc3/Qb3 or c3), and look "
                      "for the e4 break to bring the position to life.",
                 "b": "hit it early with ...c5 and ...Qb6 pressuring b2, and trade off the "

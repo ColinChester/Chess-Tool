@@ -11,6 +11,10 @@ from conftest import raw_game
     ("1/86400", (86400, 0)),
     ("", (0, 0)),
     ("abc", (0, 0)),
+    ("180+x", (0, 0)),
+    ("x+2", (0, 0)),
+    ("180+", (0, 0)),
+    ("+2", (0, 0)),
 ])
 def test_base_increment(tc, expected):
     assert _base_increment(tc) == expected

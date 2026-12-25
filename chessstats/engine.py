@@ -1058,7 +1058,7 @@ class EngineAnalyzer:
         except Exception:
             return {"error": "Could not read that move."}
         # Auto-promote to a queen if the player didn't specify a promotion piece.
-        if move not in board.legal_moves and len(uci) == 4:
+        if move and move.drop is None and move not in board.legal_moves and len(uci) == 4:
             promo = chess.Move.from_uci(uci + "q")
             if promo in board.legal_moves:
                 move = promo

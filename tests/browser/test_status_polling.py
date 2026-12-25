@@ -189,3 +189,12 @@ def test_starting_another_report_stops_polling_for_the_old_one(page, status):
     page.locator('#search button[type="submit"]').click()
     expect(page.locator("#error")).to_be_visible()
     assert status.ticks(3) == 0
+
+
+def test_a_deep_report_is_not_told_to_run_deep(page, status, stub_report):
+    _load(page, status, _new("running", 3))
+    page.unroute("**/api/report*")
+    stub_report(dict(_make_report(), engine_used=True))
+    _load(page, status, _new("ready", 10))
+    expect(page.locator("#metafoot")).to_contain_text("deep pass")
+    expect(page.locator("#warmbadge")).to_be_hidden()

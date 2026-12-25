@@ -104,9 +104,9 @@ full move-by-move breakdown powered by Stockfish (depth 14):
   Every piece and square named is checked on the board, and material claims
   about a line are only made when the evaluation backs them up.
 
-Stockfish's results for the last 100 games reviewed are kept in memory for 30 minutes.
-Opening one of them again, from either player's side, needs no new searches, and a
-second request for a review that is still running shares its work.
+Stockfish's results for the last 100 reviews are kept in memory for 30 minutes from
+when each one started. Until then, opening the game again, from either player's side,
+needs no new searches. A second request for a review that is still running shares its work.
 
 ### Practice — early/mid-game drills
 

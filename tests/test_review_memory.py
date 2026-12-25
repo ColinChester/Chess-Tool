@@ -122,3 +122,33 @@ def test_failed_review_is_not_remembered_as_finished(analyzer, monkeypatch):
         analyzer.review_game(game(), depth=8)
     assert len(analyzer.review_game(game(), depth=8)["moves"]) == 7
     assert len(second.fens) == SEARCHES - 2
+
+
+def test_whole_line_and_mate_survive_being_remembered(analyzer, monkeypatch):
+    """Against literal values: comparing two reviews would miss a loss in both."""
+    line = "g7h8q c7c6 h8g7 c6c5 g7g6 c5c4 g6g5"
+
+    class Promotes(DriftingEngine):
+        def analyse(self, board, limit):
+            found = super().analyse(board, limit)
+            if board.ply() == 8:        # White can take the h8 rook and promote
+                found = {"score": chess.engine.PovScore(chess.engine.Mate(3), chess.WHITE),
+                         "pv": [chess.Move.from_uci(m) for m in line.split()]}
+            return found
+
+    fake = Promotes()
+    monkeypatch.setattr(analyzer, "_open", lambda **kw: fake)
+    g = game(pgn="1. h4 a6 2. h5 b6 3. h6 b5 4. hxg7 b4 5. a3 *")
+    for _ in range(2):
+        move = analyzer.review_game(g, depth=8)["moves"][8]
+        assert move["best_san"] == "gxh8=Q"
+        assert move["best_line_uci"] == line.split()[:6]
+        assert "mate in 3" in move["explanation"]
+    assert len(fake.fens) == 10
+
+
+def test_only_so_many_reviews_are_remembered():
+    for depth in range(150):
+        engine._review_evals([], depth)
+    assert len(engine._REVIEW_EVALS) == 100
+    assert engine._REVIEW_EVALS.ttl == 1800

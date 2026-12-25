@@ -134,8 +134,8 @@ except AttributeError:  # Python < 3.9
     atexit.register(_close_shared_engine)
 
 # What Stockfish said in recent reviews, so opening one again needs no new
-# searches. Keyed by (moves, depth), because the results depend on nothing else:
-# both players share them, and the words are written anew for each request.
+# searches. Keyed by (moves, depth), because they describe only the positions: both
+# players share them, and the words are written anew for each request.
 # Value: {ply: (centipawns, mate, line)}, filled in as each search finishes, so a
 # second request for a game still being reviewed carries on from there. The line
 # is kept as text, which takes far less memory than Move objects.

@@ -24,7 +24,8 @@ def no_engine(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_remembered_reviews(monkeypatch):
     """The tests review the same few games with different fake engines."""
-    monkeypatch.setattr(engine, "_REVIEW_EVALS", BoundedTTLCache(100, ttl=1800))
+    real = engine._REVIEW_EVALS
+    monkeypatch.setattr(engine, "_REVIEW_EVALS", BoundedTTLCache(real.max_entries, real.ttl))
 
 
 @pytest.fixture(autouse=True)

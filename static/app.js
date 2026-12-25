@@ -160,21 +160,29 @@ function showDeepProgress(s) {
     : `⚙ Running Deep (Stockfish) analysis… <b>${esc(s.cached)}/${esc(s.total)}</b> games done. The report will update when it finishes.`;
 }
 
+const DEEP_POLL_MS = 3000;
+const DEEP_ERROR_LIMIT = 20;     // failed checks in a row (about a minute)
+
 function startDeepPolling(initial, runId) {
   showDeepProgress(initial);
+  let errors = 0;
+  const stop = (message) => {
+    const badge = $("deepbadge");
+    badge.classList.remove("hidden");
+    badge.classList.add("err");
+    badge.textContent = `⚠ ${message} Showing the quick report.`;
+  };
   const poll = async () => {
     deepTimer = null;
     try {
       const r = await fetch("/api/deep-job?job=" + encodeURIComponent(initial.job));
+      // Too many requests, or trouble at the server: the analysis may still be running.
+      if (r.status === 429 || r.status >= 500) throw new Error(r.status);
       const s = await r.json();
       if (r.ok && s.status === "done" && s.result) saveProgress(s.result);
       if (runId !== REPORT_RUN) return;
       if (!r.ok || s.status === "error") {
-        const badge = $("deepbadge");
-        badge.classList.remove("hidden");
-        badge.classList.add("err");
-        badge.textContent = "⚠ " + ((s && (s.error || s.detail)) || "Deep analysis failed.") +
-          " Showing the quick report.";
+        stop((s && (s.error || s.detail)) || "Deep analysis failed.");
         return;
       }
       if (s.status === "done" && s.result) {
@@ -182,13 +190,18 @@ function startDeepPolling(initial, runId) {
         render(s.result);
         return;
       }
+      errors = 0;
       showDeepProgress(s);
     } catch (e) {
-      if (runId !== REPORT_RUN) return;   // network blip: keep trying
+      if (runId !== REPORT_RUN) return;
+      if (++errors >= DEEP_ERROR_LIMIT) {
+        stop("Lost touch with the Deep analysis. Click Analyze to pick it up again.");
+        return;
+      }
     }
-    deepTimer = setTimeout(poll, 3000);
+    deepTimer = setTimeout(poll, DEEP_POLL_MS);
   };
-  deepTimer = setTimeout(poll, 3000);
+  deepTimer = setTimeout(poll, DEEP_POLL_MS);
 }
 
 let DETAILS = null;
